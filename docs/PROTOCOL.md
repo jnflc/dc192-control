@@ -49,7 +49,7 @@ Pausen zwischen den Paketen werden toleriert; getestet mit bis zu 200 ms. Die Br
 |---|---|
 | `0x0000–0x00FF` | `FF` |
 | `0x0100` | Kopf `AA 55 AA 55 00 00 00 01`, dann `00`; bei `0x01C6` `99 66` |
-| `0x0200 + n·0x100` | **Chase n** (n = 0…11). Experimentell: Byte 0 = Schrittzahl, danach Szenen-Indizes |
+| `0x0200 + n·0x100` | **Chase n** (n = 0…11): `N`, N Step-Bytes, `~N` (Komplement von N), `99 66`. Rest des Blocks: Altdaten, bedeutungslos |
 | `0x0E00 + s·0x100` | **Szene s** = Bank·8 + Szene (s = 0…239) |
 
 ### 2.1 Szenenblock (256 Byte)
@@ -67,7 +67,12 @@ Der Speicher verhält sich wie ein 24C512-EEPROM (64 KiB, 128-Byte-Seiten = Pake
 
 ### 2.2 Offen
 
-- Chase-Format: Hypothese „Schrittzahl + Szenen-Index je Schritt“, noch nicht durch Experiment bestätigt. Ob die Indizes bei 0 oder 1 beginnen, ist unbekannt.
+- Chase-Format (bestätigt 2026-12-06 durch Differenz-Experiment am Pult):
+  - Block: `N` (Anzahl Steps, 0 = leer), dann N Bytes, dann `~N` (0xFF − N), dann `99 66`. Danach können alte Bytes eines früher längeren Chase stehen.
+  - Step-Byte = `Szene << 5 | Bank` (Szene 0…7, Bank 0…29). Beispiel: Bank 1 Szene 3 = `40`, Bank 2 Szene 5 = `81`.
+  - Die Steps verweisen auf Szenen, sie enthalten keine Kanalwerte. Eine ganze Bank aufnehmen ([Music/Bkc]+[Midi/Rec]) legt 8 Steps an, auch für leere Szenen.
+  - Beispiel Chase 2: `03 40 81 40 FC 99 66` = B1S3, B2S5, B1S3.
+- Fade und Speed sind reine Live-Fader und werden nicht gespeichert.
 - Fade-/Speed-Einstellungen und Gerätezuordnung: noch nicht lokalisiert.
 - Nächster Schritt: ein Differenz-Experiment. Am Pult eine bekannte Änderung machen, neu auslesen und mit `captures/dump_2026-12-06.bin` vergleichen.
 
