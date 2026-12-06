@@ -55,3 +55,19 @@ Bei sehr langen Ordnerpfaden scheitert der WinUI-XAML-Compiler ohne Meldung. Dan
 2. In der App „An Pult senden“. Das Pult zeigt „reCe“, dann „101“.
 
 Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+## Teststand (2026-12-06)
+
+| Punkt | Stand |
+|---|---|
+| Pult-Speicher lesen und schreiben über die vordere Buchse | **am Pult bestätigt** (mit der Vorgänger-Firmware, „reCe“ → „101“) |
+| Firmware v2: Datenstrom vom Pult in ein Abbild umsetzen | bitgenau geprüft, mit dem aufgezeichneten echten Pult-Datenstrom (`FEED`) |
+| Firmware v2: Abbild per USB hochladen und zurücklesen | geprüft, Daten identisch |
+| Firmware v2: Lesen/Schreiben direkt am Pult | **noch nicht getestet**. Das Sendeformat ist identisch zur bestätigten Version, die Paketpause beträgt jetzt 50 ms |
+| WLAN/HTTP der Bridge | Access-Point-Start geprüft, HTTP-Zugriff im Heimnetz noch nicht getestet |
+| Windows-App | Szenen-Editor mit echten Pult-Daten, USB-Verbindung, alle Seiten geprüft |
+| iOS-App | baut in GitHub Actions, nicht auf einem Gerät getestet |
+| MIDI-Ausgang (App → Pult) | nicht getestet |
+| Chase-Format, Fade/Speed | nicht entschlüsselt, Chases nur Anzeige |
+
+**Erster Test mit Firmware v2:** Pult lesen, dann dasselbe Abbild zurückschreiben, siehe „Bedienung in Kürze“. Falls das Schreiben abbricht, mit größerer Pause senden: `python tools/dc192_link.py COM6 write datei.bin` verwendet 50 ms, der serielle Befehl `SEND 200` 200 ms.
