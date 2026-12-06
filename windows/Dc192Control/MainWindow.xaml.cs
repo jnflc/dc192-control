@@ -659,7 +659,8 @@ public sealed partial class MainWindow : Window
 
     private async Task AutoConnectAsync()
     {
-        if (_settings.Mode == 0 && string.IsNullOrEmpty(_settings.Port)) return;
+        // Only auto-connect to the port that worked last time, never to some other COM port.
+        if (_settings.Mode == 0 && (string.IsNullOrEmpty(_settings.Port) || PortBox.SelectedItem as string != _settings.Port)) return;
         await TryConnectAsync(true);
     }
 
