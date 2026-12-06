@@ -84,32 +84,64 @@ enum FixtureProfile {
         return presets.first { $0.code == n }?.name ?? "Eigene Belegung"
     }
 
-    static func hasColor(_ r: [ChannelRole]) -> Bool { r.contains(.red) && r.contains(.green) && r.contains(.blue) }
+    static func hasColor(_ r: [ChannelRole]) -> Bool { !segments(r).isEmpty }
 
-    static func apply(_ scene: inout [UInt8], fixture: Int, roles: [ChannelRole], r: UInt8, g: UInt8, b: UInt8) {
-        var r = r, g = g, b = b, w: UInt8 = 0
-        if roles.contains(.white) {
-            w = min(r, g, b)
-            r -= w; g -= w; b -= w
+    private static func isColorRole(_ r: ChannelRole) -> Bool { [.red, .green, .blue, .white, .amber, .uv].contains(r) }
+
+    /// Colour cells/segments (e.g. LED bar "RGBWRGBW…"): a new segment starts whenever a colour role repeats.
+    /// Only segments with R, G and B are returned; dimmer/strobe act on the whole fixture.
+    static func segments(_ roles: [ChannelRole]) -> [[Int]] {
+        var segs: [[Int]] = []
+        var seen: Set<Int> = []
+        for c in 0..<roles.count where isColorRole(roles[c]) {
+            let key = roleKey(roles[c])
+            if segs.isEmpty || seen.contains(key) { segs.append([]); seen.removeAll() }
+            segs[segs.count - 1].append(c)
+            seen.insert(key)
         }
-        let o = fixture * 16
-        for c in 0..<16 {
-            switch roles[c] {
-            case .red: scene[o + c] = r
-            case .green: scene[o + c] = g
-            case .blue: scene[o + c] = b
-            case .white: scene[o + c] = w
-            case .amber: scene[o + c] = 0
-            case .dimmer: if scene[o + c] == 0 { scene[o + c] = 255 }
-            default: break
-            }
+        return segs.filter { s in s.contains { roles[$0] == .red } && s.contains { roles[$0] == .green } && s.contains { roles[$0] == .blue } }
+    }
+
+    private static func roleKey(_ r: ChannelRole) -> Int {
+        switch r {
+        case .red: return 0
+        case .green: return 1
+        case .blue: return 2
+        case .white: return 3
+        case .amber: return 4
+        case .uv: return 5
+        default: return 9
         }
     }
 
-    static func color(_ scene: [UInt8], fixture: Int, roles: [ChannelRole]) -> (r: Double, g: Double, b: Double) {
+    static func apply(_ scene: inout [UInt8], fixture: Int, roles: [ChannelRole], segments segs: [[Int]]? = nil, r: UInt8, g: UInt8, b: UInt8) {
+        let o = fixture * 16
+        for seg in segs ?? segments(roles) {
+            var rr = r, gg = g, bb = b, w: UInt8 = 0
+            if seg.contains(where: { roles[$0] == .white }) {
+                w = min(r, g, b)
+                rr -= w; gg -= w; bb -= w
+            }
+            for c in seg {
+                switch roles[c] {
+                case .red: scene[o + c] = rr
+                case .green: scene[o + c] = gg
+                case .blue: scene[o + c] = bb
+                case .white: scene[o + c] = w
+                case .amber: scene[o + c] = 0
+                default: break
+                }
+            }
+        }
+        for c in 0..<16 where roles[c] == .dimmer && scene[o + c] == 0 { scene[o + c] = 255 }
+    }
+
+    /// Visible colour of one segment (default: first segment), without dimmer.
+    static func color(_ scene: [UInt8], fixture: Int, roles: [ChannelRole], segment: [Int]? = nil) -> (r: Double, g: Double, b: Double) {
+        guard let seg = segment ?? segments(roles).first else { return (0, 0, 0) }
         var r = 0.0, g = 0.0, b = 0.0
         let o = fixture * 16
-        for c in 0..<16 {
+        for c in seg {
             let v = Double(scene[o + c])
             switch roles[c] {
             case .red: r += v

@@ -22,6 +22,12 @@ final class AppState: ObservableObject {
         image.setScene(sceneIndex, s)
     }
 
+    func applyColor(fixture: Int, segment: [Int], r: UInt8, g: UInt8, b: UInt8) {
+        var s = image.scene(sceneIndex)
+        FixtureProfile.apply(&s, fixture: fixture, roles: roles(fixture), segments: [segment], r: r, g: g, b: b)
+        image.setScene(sceneIndex, s)
+    }
+
     var colorFixtures: [Int] { (0..<Dc192Image.fixtures).filter { FixtureProfile.hasColor(roles($0)) } }
 
     // transfer sheet

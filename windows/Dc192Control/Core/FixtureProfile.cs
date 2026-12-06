@@ -65,37 +65,75 @@ public static class FixtureProfile
         ChannelRole.Amber => "Amber", ChannelRole.UV => "UV", ChannelRole.Dimmer => "Dimmer", ChannelRole.Strobe => "Strobe", _ => ""
     };
 
-    /// <summary>Writes an RGB colour into the scene values of one fixture according to its roles.</summary>
-    public static void ApplyColor(byte[] scene, int fixture, ChannelRole[] roles, byte r, byte g, byte b)
+    private static bool IsColorRole(ChannelRole r) => r is ChannelRole.Red or ChannelRole.Green or ChannelRole.Blue
+        or ChannelRole.White or ChannelRole.Amber or ChannelRole.UV;
+
+    /// <summary>
+    /// Splits the colour channels into cells/segments (e.g. an LED bar "RGBWRGBW…" has one segment per RGBW group):
+    /// a new segment starts whenever a colour role repeats. Only segments with R, G and B are returned.
+    /// Dimmer and strobe channels act on the whole fixture and belong to no segment.
+    /// </summary>
+    public static int[][] Segments(ChannelRole[] roles)
     {
-        int o = fixture * 16;
-        bool hasW = roles.Contains(ChannelRole.White);
-        byte w = 0;
-        if (hasW)
+        var segs = new System.Collections.Generic.List<System.Collections.Generic.List<int>>();
+        System.Collections.Generic.List<int>? cur = null;
+        var seen = new System.Collections.Generic.HashSet<ChannelRole>();
+        for (int c = 0; c < roles.Length; c++)
         {
-            w = Math.Min(r, Math.Min(g, b));
-            r -= w; g -= w; b -= w;
+            if (!IsColorRole(roles[c])) continue;
+            if (cur == null || seen.Contains(roles[c])) { cur = new(); segs.Add(cur); seen.Clear(); }
+            cur.Add(c);
+            seen.Add(roles[c]);
         }
-        for (int c = 0; c < 16; c++)
-        {
-            switch (roles[c])
-            {
-                case ChannelRole.Red: scene[o + c] = r; break;
-                case ChannelRole.Green: scene[o + c] = g; break;
-                case ChannelRole.Blue: scene[o + c] = b; break;
-                case ChannelRole.White: scene[o + c] = w; break;
-                case ChannelRole.Amber: scene[o + c] = 0; break;
-                case ChannelRole.Dimmer: if (scene[o + c] == 0) scene[o + c] = 255; break;
-            }
-        }
+        return segs.Where(s => s.Any(c => roles[c] == ChannelRole.Red) && s.Any(c => roles[c] == ChannelRole.Green)
+                               && s.Any(c => roles[c] == ChannelRole.Blue)).Select(s => s.ToArray()).ToArray();
     }
 
-    /// <summary>Approximate visible colour of a fixture (white and amber mixed in, without dimmer).</summary>
+    /// <summary>Writes an RGB colour into all colour segments of one fixture.</summary>
+    public static void ApplyColor(byte[] scene, int fixture, ChannelRole[] roles, byte r, byte g, byte b)
+        => ApplyColor(scene, fixture, roles, Segments(roles), r, g, b);
+
+    /// <summary>Writes an RGB colour into the given segments of one fixture. A dimmer at 0 is set to full.</summary>
+    public static void ApplyColor(byte[] scene, int fixture, ChannelRole[] roles, int[][] segments, byte r, byte g, byte b)
+    {
+        int o = fixture * 16;
+        foreach (var seg in segments)
+        {
+            byte rr = r, gg = g, bb = b, w = 0;
+            if (seg.Any(c => roles[c] == ChannelRole.White))
+            {
+                w = Math.Min(r, Math.Min(g, b));
+                rr -= w; gg -= w; bb -= w;
+            }
+            foreach (int c in seg)
+            {
+                switch (roles[c])
+                {
+                    case ChannelRole.Red: scene[o + c] = rr; break;
+                    case ChannelRole.Green: scene[o + c] = gg; break;
+                    case ChannelRole.Blue: scene[o + c] = bb; break;
+                    case ChannelRole.White: scene[o + c] = w; break;
+                    case ChannelRole.Amber: scene[o + c] = 0; break;
+                }
+            }
+        }
+        for (int c = 0; c < 16; c++)
+            if (roles[c] == ChannelRole.Dimmer && scene[o + c] == 0) scene[o + c] = 255;
+    }
+
+    /// <summary>Approximate visible colour of the first segment of a fixture.</summary>
     public static (byte r, byte g, byte b) GetColor(byte[] scene, int fixture, ChannelRole[] roles)
+    {
+        var segs = Segments(roles);
+        return segs.Length == 0 ? ((byte)0, (byte)0, (byte)0) : GetColor(scene, fixture, roles, segs[0]);
+    }
+
+    /// <summary>Approximate visible colour of one segment (white and amber mixed in, without dimmer).</summary>
+    public static (byte r, byte g, byte b) GetColor(byte[] scene, int fixture, ChannelRole[] roles, int[] segment)
     {
         int o = fixture * 16;
         double r = 0, g = 0, b = 0;
-        for (int c = 0; c < 16; c++)
+        foreach (int c in segment)
         {
             double v = scene[o + c];
             switch (roles[c])

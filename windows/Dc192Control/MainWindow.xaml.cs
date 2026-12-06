@@ -59,6 +59,10 @@ public sealed partial class MainWindow : Window
     private readonly TextBlock[] _roleLabels = new TextBlock[Dc192Image.Channels];
     private readonly Border[] _swatches = new Border[Dc192Image.Fixtures];
     private readonly Button[] _colorButtons = new Button[Dc192Image.Fixtures];
+    private readonly TextBlock[] _colorButtonTexts = new TextBlock[Dc192Image.Fixtures];
+    private readonly Grid[] _fixtureGrids = new Grid[Dc192Image.Fixtures];
+    private readonly List<(Button Button, Border Swatch, int[] Segment)>[] _segmentBars =
+        Enumerable.Range(0, Dc192Image.Fixtures).Select(_ => new List<(Button, Border, int[])>()).ToArray();
     private bool _updating;
     private readonly DispatcherQueueTimer _autosave;
     private List<MidiPortInfo> _midiOuts = new(), _midiIns = new();
@@ -135,8 +139,11 @@ public sealed partial class MainWindow : Window
         var stroke = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
         for (int f = 0; f < Dc192Image.Fixtures; f++)
         {
-            var grid = new Grid { ColumnSpacing = 2 };
-            for (int c = 0; c < Dc192Image.ChannelsPerFixture; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
+            var grid = new Grid { ColumnSpacing = 2, RowSpacing = 6 };
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int c = 0; c < Dc192Image.ChannelsPerFixture; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 28 });
+            _fixtureGrids[f] = grid;
             for (int c = 0; c < Dc192Image.ChannelsPerFixture; c++)
             {
                 int ch = f * Dc192Image.ChannelsPerFixture + c;
@@ -154,6 +161,7 @@ public sealed partial class MainWindow : Window
                 sp.Children.Add(sl);
                 sp.Children.Add(lbl);
                 Grid.SetColumn(sp, c);
+                Grid.SetRow(sp, 1);
                 grid.Children.Add(sp);
                 _sliders[ch] = sl;
                 _values[ch] = val;
@@ -174,7 +182,9 @@ public sealed partial class MainWindow : Window
             var swatch = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), BorderBrush = stroke };
             var colorContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             colorContent.Children.Add(swatch);
-            colorContent.Children.Add(new TextBlock { Text = "Farbe", VerticalAlignment = VerticalAlignment.Center });
+            var colorText = new TextBlock { Text = "Farbe", VerticalAlignment = VerticalAlignment.Center };
+            colorContent.Children.Add(colorText);
+            _colorButtonTexts[f] = colorText;
             var colorBtn = new Button { Content = colorContent, Padding = new Thickness(8, 4, 10, 4) };
             colorBtn.Flyout = MakeColorFlyout(() => FixtureColor(fx), col => ApplyColor(new[] { fx }, col));
             Grid.SetColumn(colorBtn, 2);
@@ -184,10 +194,10 @@ public sealed partial class MainWindow : Window
 
             // row 2: lamp profile + Voll/Null
             var prof = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            var profBox = new ComboBox { Width = 210, PlaceholderText = "Lampentyp" };
+            var profBox = new ComboBox { Width = 185, PlaceholderText = "Lampentyp" };
             foreach (var p in FixtureProfile.Presets) profBox.Items.Add(p.Name);
             profBox.Items.Add("Eigene Belegung");
-            var codeBox = new TextBox { Width = 110, PlaceholderText = "z. B. DRGBS", Text = ProfileCode(f) };
+            var codeBox = new TextBox { Width = 175, PlaceholderText = "z. B. DRGBS", Text = ProfileCode(f), FontFamily = new FontFamily("Consolas") };
             ToolTipService.SetToolTip(codeBox, "Kanalbelegung ab Kanal 1: R G B W A(mber) U(V) D(immer) S(trobe), - = sonstiges");
             profBox.SelectedItem = FixtureProfile.PresetName(ProfileCode(f));
             profBox.SelectionChanged += (_, _) =>
@@ -227,6 +237,7 @@ public sealed partial class MainWindow : Window
             });
             UpdateRoleLabels(f);
         }
+        FixtureScroller.SizeChanged += (_, _) => LayoutFixtures();
         AllColorButton.Flyout = MakeColorFlyout(
             () => Enumerable.Range(0, Dc192Image.Fixtures).Where(i => FixtureProfile.HasColor(_roles[i])).Select(FixtureColor).FirstOrDefault(Colors.White),
             col =>
@@ -235,6 +246,16 @@ public sealed partial class MainWindow : Window
                 if (targets.Length == 0) ShowInfo("Noch kein Gerät hat einen Lampentyp mit Farbkanälen (z. B. RGB). Wähle ihn oben in der Gerätekarte.", InfoBarSeverity.Warning);
                 else ApplyColor(targets, col);
             });
+    }
+
+    /// <summary>Card width so that the cards fill the row exactly (flush with the toolbar above).</summary>
+    private void LayoutFixtures()
+    {
+        const double gap = 10, contentRightPad = 24, minCard = 520;
+        double avail = FixtureScroller.ActualWidth - contentRightPad;
+        if (avail <= 0) return;
+        int cols = Math.Max(1, (int)((avail + gap) / (minCard + gap)));
+        FixturePanel.ItemWidth = Math.Floor((avail + gap) / cols * 100) / 100;
     }
 
     // ===================== colours / lamp profiles =====================
@@ -285,9 +306,56 @@ public sealed partial class MainWindow : Window
             ToolTipService.SetToolTip(_sliders[f * 16 + c],
                 $"Gerät {f + 1}, Kanal {c + 1} (DMX {f * 16 + c + 1}){(role == ChannelRole.None ? "" : " · " + FixtureProfile.LongName(role))}");
         }
-        bool color = FixtureProfile.HasColor(_roles[f]);
+        var segs = FixtureProfile.Segments(_roles[f]);
+        bool color = segs.Length > 0;
         _colorButtons[f].IsEnabled = color;
-        ToolTipService.SetToolTip(_colorButtons[f], color ? "Farbe wählen" : "Erst einen Lampentyp mit R, G und B wählen");
+        _colorButtonTexts[f].Text = segs.Length > 1 ? $"Alle {segs.Length} Segmente" : "Farbe";
+        ToolTipService.SetToolTip(_colorButtons[f], !color ? "Erst einen Lampentyp mit R, G und B wählen"
+            : segs.Length > 1 ? "Eine Farbe für alle Segmente dieses Geräts" : "Farbe wählen");
+        BuildSegmentBar(f, segs);
+    }
+
+    /// <summary>One colour button above the sliders of every colour segment (cell) of a fixture.</summary>
+    private void BuildSegmentBar(int f, int[][] segs)
+    {
+        var grid = _fixtureGrids[f];
+        foreach (var old in _segmentBars[f]) grid.Children.Remove(old.Button);
+        _segmentBars[f].Clear();
+        var stroke = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
+        for (int i = 0; i < segs.Length; i++)
+        {
+            var seg = segs[i];
+            int first = seg.Min(), last = seg.Max();
+            var sw = new Border { Height = 14, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), BorderBrush = stroke };
+            var btn = new Button
+            {
+                Content = sw, Padding = new Thickness(3), HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
+            int fx = f, n = i;
+            ToolTipService.SetToolTip(btn, segs.Length > 1 ? $"Segment {n + 1}: Farbe wählen (Kanal {first + 1}–{last + 1})" : "Farbe wählen");
+            btn.Flyout = MakeColorFlyout(() => SegmentColor(fx, seg), col => ApplySegments(fx, new[] { seg }, col));
+            Grid.SetRow(btn, 0);
+            Grid.SetColumn(btn, first);
+            Grid.SetColumnSpan(btn, last - first + 1);
+            grid.Children.Add(btn);
+            _segmentBars[f].Add((btn, sw, seg));
+        }
+        UpdateSwatch(f);
+    }
+
+    private Windows.UI.Color SegmentColor(int f, int[] seg)
+    {
+        var (r, g, b) = FixtureProfile.GetColor(_img.GetScene(SceneIdx), f, _roles[f], seg);
+        return Windows.UI.Color.FromArgb(255, r, g, b);
+    }
+
+    private void ApplySegments(int f, int[][] segs, Windows.UI.Color col)
+    {
+        var v = _img.GetScene(SceneIdx);
+        FixtureProfile.ApplyColor(v, f, _roles[f], segs, col.R, col.G, col.B);
+        _img.SetScene(SceneIdx, v);
+        LoadScene();
     }
 
     private Windows.UI.Color FixtureColor(int f)
@@ -299,11 +367,12 @@ public sealed partial class MainWindow : Window
     private void UpdateSwatch(int f)
     {
         if (_swatches[f] == null) return;
-        if (!FixtureProfile.HasColor(_roles[f])) { _swatches[f].Background = new SolidColorBrush(Colors.Transparent); return; }
         var scene = _img.GetScene(SceneIdx);
-        var (r, g, b) = FixtureProfile.GetColor(scene, f, _roles[f]);
         double d = FixtureProfile.GetDimmer(scene, f, _roles[f]);
-        _swatches[f].Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, (byte)(r * d), (byte)(g * d), (byte)(b * d)));
+        SolidColorBrush Brush((byte r, byte g, byte b) c) => new(Windows.UI.Color.FromArgb(255, (byte)(c.r * d), (byte)(c.g * d), (byte)(c.b * d)));
+        _swatches[f].Background = FixtureProfile.Segments(_roles[f]).Length == 0
+            ? new SolidColorBrush(Colors.Transparent) : Brush(FixtureProfile.GetColor(scene, f, _roles[f]));
+        foreach (var (_, sw, seg) in _segmentBars[f]) sw.Background = Brush(FixtureProfile.GetColor(scene, f, _roles[f], seg));
     }
 
     private void ApplyColor(int[] fixtures, Windows.UI.Color col)

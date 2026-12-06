@@ -87,8 +87,8 @@
                         </StackPanel>
                     </Grid>
 
-                    <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
-                        <VariableSizedWrapGrid x:Name="FixturePanel" Orientation="Horizontal" ItemWidth="540" ItemHeight="350" Margin="0,0,0,12" />
+                    <ScrollViewer x:Name="FixtureScroller" Grid.Row="3" VerticalScrollBarVisibility="Auto" Margin="0,0,-24,0">
+                        <VariableSizedWrapGrid x:Name="FixturePanel" Orientation="Horizontal" ItemWidth="540" ItemHeight="384" Margin="0,0,14,12" />
                     </ScrollViewer>
                 </Grid>
 

@@ -155,7 +155,8 @@ struct FixtureCard: View {
                 Text("DMX \(fixture * 16 + 1)–\(fixture * 16 + 16)").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if FixtureProfile.hasColor(roles) {
-                    ColorChooser(title: "Farbe", current: currentColor(roles)) { r, g, b in
+                    let n = FixtureProfile.segments(roles).count
+                    ColorChooser(title: n > 1 ? "Alle \(n) Segmente" : "Farbe", current: currentColor(roles)) { r, g, b in
                         state.applyColor([fixture], r: r, g: g, b: b)
                     }
                 }
@@ -173,13 +174,33 @@ struct FixtureCard: View {
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                     .font(.system(.callout, design: .monospaced))
-                    .frame(width: 110)
+                    .frame(width: 170)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { commitCode() }
                     .onChange(of: codeText) { _ in commitCode() }
                 Spacer()
                 Button("Voll") { setAll(255) }.font(.caption)
                 Button("Null") { setAll(0) }.font(.caption)
+            }
+            let segs = FixtureProfile.segments(roles)
+            if !segs.isEmpty {
+                GeometryReader { g in
+                    let colW = (g.size.width - 15 * 4) / 16
+                    ZStack(alignment: .topLeading) {
+                        ForEach(Array(segs.enumerated()), id: \.offset) { i, seg in
+                            let first = seg.min() ?? 0
+                            let span = (seg.max() ?? 0) - first + 1
+                            let c = FixtureProfile.color(state.image.scene(state.sceneIndex), fixture: fixture, roles: roles, segment: seg)
+                            ColorChooser(title: "", current: Color(red: c.r, green: c.g, blue: c.b), compact: true) { r, gg, b in
+                                state.applyColor(fixture: fixture, segment: seg, r: r, g: gg, b: b)
+                            }
+                            .frame(width: CGFloat(span) * colW + CGFloat(span - 1) * 4)
+                            .offset(x: CGFloat(first) * (colW + 4))
+                            .accessibilityLabel("Segment \(i + 1) Farbe")
+                        }
+                    }
+                }
+                .frame(height: 24)
             }
             HStack(spacing: 4) {
                 ForEach(0..<Dc192Image.channelsPerFixture, id: \.self) { c in
@@ -230,18 +251,26 @@ struct FixtureCard: View {
 struct ColorChooser: View {
     let title: String
     let current: Color
+    var compact = false
     let apply: (UInt8, UInt8, UInt8) -> Void
     @State private var show = false
 
     var body: some View {
         Button { show = true } label: {
-            HStack(spacing: 6) {
-                Circle().fill(current).frame(width: 20, height: 20)
-                    .overlay(Circle().stroke(Color.secondary.opacity(0.4)))
-                Text(title)
+            if compact {
+                RoundedRectangle(cornerRadius: 5).fill(current)
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.5)))
+                    .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22)
+            } else {
+                HStack(spacing: 6) {
+                    Circle().fill(current).frame(width: 20, height: 20)
+                        .overlay(Circle().stroke(Color.secondary.opacity(0.4)))
+                    Text(title)
+                }
             }
         }
         .buttonStyle(.bordered)
+        .controlSize(compact ? .mini : .regular)
         .popover(isPresented: $show) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Schnellwahl").font(.headline)
