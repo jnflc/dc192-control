@@ -50,7 +50,7 @@ struct ContentView: View {
                 }
             }
         }
-        .sheet(isPresented: $state.transferRunning) { TransferSheet() }
+        .sheet(isPresented: $state.transferRunning) { TransferSheet().environmentObject(state) }
         .alert("DC-192", isPresented: Binding(get: { state.message != nil }, set: { if !$0 { state.message = nil } })) {
             Button("OK", role: .cancel) { state.message = nil }
         } message: { Text(state.message ?? "") }
