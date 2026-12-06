@@ -23,6 +23,12 @@ FARBEN
 • „Farbe für alle Geräte“ färbt alle Geräte mit Farbkanälen in der aktuellen Szene gleich.
 • Die Lampentypen werden nur in der App gespeichert (nicht im Pult).
 
+CHASES
+• Ein Chase ist eine Liste von Verweisen auf Szenen (bis 240 Steps). Ändert man eine Szene, ändern sich alle Steps, die auf sie zeigen.
+• Seite „Chases“: links den Chase wählen, rechts Bank und Szene einstellen und „Step hinzufügen“. Neue Steps landen hinter dem markierten Step, sonst am Ende. „Ganze Bank hinzufügen“ fügt alle 8 Szenen der Bank ein, wie [Music/Bkc] + [Midi/Rec] am Pult.
+• Reihenfolge per Ziehen oder „Nach oben/unten“. Doppelklick auf einen Step öffnet die Szene im Editor.
+• Tempo und Überblendung (SPEED, FADE TIME) sind Regler am Pult und werden nicht gespeichert.
+
 PULT LESEN (Pult → App)
 1. Schalter MIDI/DMX auf DMX, Pult aus.
 2. FIXTURE 2 + FIXTURE 3 + SCENE 1 gedrückt halten und einschalten → Display „rEAd“.

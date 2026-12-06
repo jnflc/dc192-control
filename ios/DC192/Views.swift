@@ -410,20 +410,99 @@ struct ChasesView: View {
     var body: some View {
         List {
             Section {
-                Text("Experimentell: Das Chase-Format ist noch nicht vollständig entschlüsselt. Angezeigt wird die Interpretation „Schrittzahl + Szenen-Indizes“. Beim Senden bleibt der Chase-Speicher unverändert.")
+                Text("Ein Chase ist eine Liste von Verweisen auf Szenen (höchstens 240 Steps). Tempo und Überblendung stellt man am Pult mit SPEED und FADE TIME ein, sie werden nicht gespeichert.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             ForEach(0..<Dc192Image.chases, id: \.self) { c in
-                let steps = state.image.chaseSteps(c)
-                HStack {
-                    Text("Chase \(c + 1)").bold()
-                    Spacer()
-                    Text(steps.isEmpty ? "leer" : "\(steps.count) Schritt(e): " + steps.map { "#\($0)" }.joined(separator: ", "))
-                        .font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+                let n = state.image.chaseSteps(c).count
+                NavigationLink {
+                    ChaseEditorView(chase: c)
+                } label: {
+                    HStack {
+                        Text("Chase \(c + 1)").bold()
+                        Spacer()
+                        Text(n == 0 ? "leer" : n == 1 ? "1 Step" : "\(n) Steps").foregroundStyle(.secondary)
+                    }
                 }
             }
         }
         .navigationTitle("Chases")
+    }
+}
+
+struct ChaseEditorView: View {
+    @EnvironmentObject var state: AppState
+    let chase: Int
+    @State private var bank = 0
+    @State private var scene = 0
+    @State private var confirmClear = false
+
+    private var steps: [Int] { state.image.chaseSteps(chase) }
+
+    private func save(_ s: [Int]) { state.image.setChaseSteps(chase, s) }
+
+    private func add(_ scenes: [Int]) {
+        var s = steps
+        let room = Dc192Image.maxChaseSteps - s.count
+        guard room > 0 else { state.message = "Ein Chase hat höchstens 240 Steps."; return }
+        s.append(contentsOf: scenes.prefix(room))
+        save(s)
+        if scenes.count > room { state.message = "Nur \(room) Steps eingefügt: Ein Chase hat höchstens 240 Steps." }
+    }
+
+    var body: some View {
+        List {
+            Section("Step hinzufügen") {
+                Picker("Bank", selection: $bank) {
+                    ForEach(0..<Dc192Image.banks, id: \.self) { Text("Bank \($0 + 1)").tag($0) }
+                }
+                Picker("Szene", selection: $scene) {
+                    ForEach(0..<Dc192Image.scenesPerBank, id: \.self) { Text("Szene \($0 + 1)").tag($0) }
+                }
+                .pickerStyle(.segmented)
+                HStack {
+                    Button("Step hinzufügen") { add([Dc192Image.sceneIndex(bank: bank, scene: scene)]) }
+                        .buttonStyle(.borderedProminent)
+                    Button("Ganze Bank \(bank + 1) hinzufügen") {
+                        add((0..<Dc192Image.scenesPerBank).map { Dc192Image.sceneIndex(bank: bank, scene: $0) })
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            Section {
+                if steps.isEmpty {
+                    Text("Noch keine Steps.").foregroundStyle(.secondary)
+                }
+                ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
+                    HStack {
+                        Text("\(i + 1).").foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
+                        Text(Dc192Image.sceneName(s))
+                        Spacer()
+                        if !state.image.isRecorded(s) {
+                            Text("Szene leer").italic().foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .onMove { from, to in var s = steps; s.move(fromOffsets: from, toOffset: to); save(s) }
+                .onDelete { idx in var s = steps; s.remove(atOffsets: idx); save(s) }
+            } header: {
+                Text(steps.count == 1 ? "1 Step" : "\(steps.count) Steps")
+            } footer: {
+                Text("Wischen zum Löschen, „Bearbeiten“ zum Verschieben.")
+            }
+        }
+        .navigationTitle("Chase \(chase + 1)")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { EditButton() }
+            ToolbarItem(placement: .secondaryAction) {
+                Button("Chase leeren", role: .destructive) { confirmClear = true }.disabled(steps.isEmpty)
+            }
+        }
+        .confirmationDialog("Chase \(chase + 1) leeren?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Alle \(steps.count) Steps entfernen", role: .destructive) { save([]) }
+        } message: {
+            Text("Die Szenen selbst bleiben erhalten.")
+        }
     }
 }
 

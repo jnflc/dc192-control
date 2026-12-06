@@ -79,11 +79,30 @@ struct Dc192Image: Equatable {
         data[o + 0xC2] = 0x99; data[o + 0xC3] = 0x66
     }
 
+    // Chase block: N, N step bytes, ~N, "99 66"; rest is stale. Step byte = scene << 5 | bank.
+    static let maxChaseSteps = 240
+    static func stepToScene(_ b: UInt8) -> Int { Int(b & 0x1F) * scenesPerBank + Int(b >> 5) }
+    static func sceneToStep(_ i: Int) -> UInt8 { UInt8((i % scenesPerBank) << 5 | i / scenesPerBank) }
+
+    /// Scene indices (bank*8 + scene) of the chase steps, in playback order.
     func chaseSteps(_ chase: Int) -> [Int] {
         let o = Dc192Image.chaseBase + chase * Dc192Image.blockSize
         let n = Int(data[o])
-        if n == 0xFF || n == 0 { return [] }
-        return (0..<min(n, 255)).map { Int(data[o + 1 + $0]) }
+        if n == 0 || n > Dc192Image.maxChaseSteps { return [] }
+        return (0..<n).map { Dc192Image.stepToScene(data[o + 1 + $0]) }.filter { $0 < Dc192Image.sceneCount }
+    }
+
+    mutating func setChaseSteps(_ chase: Int, _ scenes: [Int]) {
+        let o = Dc192Image.chaseBase + chase * Dc192Image.blockSize
+        let n = min(scenes.count, Dc192Image.maxChaseSteps)
+        for i in 0..<Dc192Image.blockSize { data[o + i] = 0xFF }
+        data[o] = UInt8(n)
+        if n > 0 {
+            for i in 0..<n { data[o + 1 + i] = Dc192Image.sceneToStep(scenes[i]) }
+            data[o + 1 + n] = ~UInt8(n)
+            data[o + 2 + n] = 0x99
+            data[o + 3 + n] = 0x66
+        }
     }
 
     var recordedSceneCount: Int { (0..<Dc192Image.sceneCount).filter { isRecorded($0) }.count }

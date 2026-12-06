@@ -89,6 +89,7 @@ public sealed partial class MainWindow : Window
 
         BuildScenesPage();
         BuildControlPage();
+        BuildChasesPage();
         HelpText.Text = HelpContent.Text;
         PortRefresh_Click(null, null);
         HostBox.Text = _settings.Host;
@@ -630,16 +631,179 @@ public sealed partial class MainWindow : Window
     }
 
     // ===================== chases =====================
+    private int _chase;
+    private List<int> _chaseSteps = new();
+    private bool _chaseUpdating;
+
+    private void BuildChasesPage()
+    {
+        for (int b = 1; b <= Dc192Image.Banks; b++) ChaseBankBox.Items.Add($"Bank {b}");
+        for (int s = 1; s <= Dc192Image.ScenesPerBank; s++) ChaseSceneBox.Items.Add($"{s}");
+        ChaseBankBox.SelectedIndex = 0;
+        ChaseSceneBox.SelectedIndex = 0;
+    }
+
+    private static string ChaseSummary(Dc192Image img, int c)
+    {
+        var n = img.ChaseSteps(c).Count;
+        return n == 0 ? "leer" : n == 1 ? "1 Step" : $"{n} Steps";
+    }
+
     private void RefreshChases()
     {
-        ChaseList.Children.Clear();
+        _chaseUpdating = true;
+        ChaseListView.Items.Clear();
         for (int c = 0; c < Dc192Image.Chases; c++)
         {
-            var steps = _img.ChaseSteps(c);
-            string txt = steps.Count == 0 ? "leer" : $"{steps.Count} Schritt(e): " + string.Join(", ", steps.Select(s => $"#{s}"));
-            ChaseList.Children.Add(new TextBlock { Text = $"Chase {c + 1}: {txt}", FontFamily = new FontFamily("Consolas") });
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(0, 4, 0, 4) };
+            row.Children.Add(new TextBlock { Text = $"Chase {c + 1}", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Width = 80 });
+            row.Children.Add(new TextBlock { Text = ChaseSummary(_img, c), Opacity = 0.7 });
+            ChaseListView.Items.Add(row);
         }
+        ChaseListView.SelectedIndex = _chase;
+        _chaseUpdating = false;
+        LoadChase(_chase);
     }
+
+    private void ChaseListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_chaseUpdating || ChaseListView.SelectedIndex < 0) return;
+        _chase = ChaseListView.SelectedIndex;
+        LoadChase(_chase);
+    }
+
+    private void LoadChase(int c, IEnumerable<int>? select = null)
+    {
+        _chaseSteps = _img.ChaseSteps(c);
+        ChaseTitle.Text = $"Chase {c + 1} · {ChaseSummary(_img, c)}";
+        _chaseUpdating = true;
+        ChaseStepsView.Items.Clear();
+        for (int i = 0; i < _chaseSteps.Count; i++)
+        {
+            int s = _chaseSteps[i];
+            bool rec = _img.IsRecorded(s);
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 2, 0, 2), Tag = s };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(new TextBlock { Text = $"{i + 1}.", Opacity = 0.6, HorizontalTextAlignment = TextAlignment.Right });
+            var name = new TextBlock { Text = Dc192Image.SceneName(s) };
+            Grid.SetColumn(name, 1);
+            row.Children.Add(name);
+            var info = new TextBlock { Text = rec ? "" : "Szene leer (Blackout)", Opacity = 0.6, FontStyle = Windows.UI.Text.FontStyle.Italic };
+            Grid.SetColumn(info, 2);
+            row.Children.Add(info);
+            ChaseStepsView.Items.Add(row);
+        }
+        if (select != null)
+            foreach (int i in select)
+                if (i >= 0 && i < ChaseStepsView.Items.Count) ChaseStepsView.SelectRange(new Microsoft.UI.Xaml.Data.ItemIndexRange(i, 1));
+        _chaseUpdating = false;
+        UpdateChaseButtons();
+    }
+
+    private void SaveChase(IEnumerable<int>? select = null)
+    {
+        _img.SetChaseSteps(_chase, _chaseSteps);
+        if (ChaseListView.Items[_chase] is StackPanel sp && sp.Children[1] is TextBlock t) t.Text = ChaseSummary(_img, _chase);
+        LoadChase(_chase, select);
+    }
+
+    private List<int> SelectedStepIndices()
+        => ChaseStepsView.SelectedRanges.SelectMany(r => Enumerable.Range(r.FirstIndex, (int)r.Length)).OrderBy(i => i).ToList();
+
+    private void UpdateChaseButtons()
+    {
+        var sel = SelectedStepIndices();
+        ChaseUpButton.IsEnabled = sel.Count > 0 && sel[0] > 0;
+        ChaseDownButton.IsEnabled = sel.Count > 0 && sel[^1] < _chaseSteps.Count - 1;
+        ChaseRemoveButton.IsEnabled = sel.Count > 0;
+        ChaseOpenButton.IsEnabled = sel.Count == 1;
+        ChaseHint.Text = _chaseSteps.Count >= Dc192Image.MaxChaseSteps ? "Maximal 240 Steps erreicht." : "Reihenfolge auch per Ziehen änderbar.";
+    }
+
+    private void ChaseStepsView_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (!_chaseUpdating) UpdateChaseButtons(); }
+
+    /// <summary>New steps go after the last selected step, otherwise at the end.</summary>
+    private void InsertSteps(IReadOnlyList<int> scenes)
+    {
+        int room = Dc192Image.MaxChaseSteps - _chaseSteps.Count;
+        if (room <= 0) { ShowInfo("Ein Chase hat höchstens 240 Steps.", InfoBarSeverity.Warning); return; }
+        var add = scenes.Take(room).ToList();
+        var sel = SelectedStepIndices();
+        int at = sel.Count > 0 ? sel[^1] + 1 : _chaseSteps.Count;
+        _chaseSteps.InsertRange(at, add);
+        SaveChase(Enumerable.Range(at, add.Count));
+        if (add.Count < scenes.Count) ShowInfo($"Nur {add.Count} Steps eingefügt: Ein Chase hat höchstens 240 Steps.", InfoBarSeverity.Warning);
+    }
+
+    private void ChaseAddStep_Click(object sender, RoutedEventArgs e)
+        => InsertSteps(new[] { Dc192Image.SceneIndex(Math.Max(0, ChaseBankBox.SelectedIndex), Math.Max(0, ChaseSceneBox.SelectedIndex)) });
+
+    /// <summary>Like [Music/Bkc]+[Midi/Rec] on the console: all 8 scenes of the bank, recorded or not.</summary>
+    private void ChaseAddBank_Click(object sender, RoutedEventArgs e)
+    {
+        int b = Math.Max(0, ChaseBankBox.SelectedIndex);
+        InsertSteps(Enumerable.Range(0, Dc192Image.ScenesPerBank).Select(s => Dc192Image.SceneIndex(b, s)).ToList());
+    }
+
+    private void ChaseRemove_Click(object sender, RoutedEventArgs e)
+    {
+        var sel = SelectedStepIndices();
+        foreach (int i in sel.OrderByDescending(i => i)) _chaseSteps.RemoveAt(i);
+        int next = sel.Count > 0 ? Math.Min(sel[0], _chaseSteps.Count - 1) : -1;
+        SaveChase(next >= 0 ? new[] { next } : null);
+    }
+
+    private void MoveSteps(int dir)
+    {
+        var sel = SelectedStepIndices();
+        if (sel.Count == 0) return;
+        if (dir < 0 && sel[0] == 0 || dir > 0 && sel[^1] == _chaseSteps.Count - 1) return;
+        foreach (int i in dir < 0 ? sel : sel.AsEnumerable().Reverse())
+            (_chaseSteps[i], _chaseSteps[i + dir]) = (_chaseSteps[i + dir], _chaseSteps[i]);
+        SaveChase(sel.Select(i => i + dir));
+    }
+
+    private void ChaseUp_Click(object sender, RoutedEventArgs e) => MoveSteps(-1);
+    private void ChaseDown_Click(object sender, RoutedEventArgs e) => MoveSteps(1);
+
+    private async void ChaseClear_Click(object sender, RoutedEventArgs e)
+    {
+        if (_chaseSteps.Count == 0) return;
+        var dlg = new ContentDialog
+        {
+            Title = $"Chase {_chase + 1} leeren?",
+            Content = $"Alle {_chaseSteps.Count} Steps werden entfernt. Die Szenen selbst bleiben erhalten.",
+            PrimaryButtonText = "Leeren", CloseButtonText = "Abbrechen", DefaultButton = ContentDialogButton.Close,
+            XamlRoot = Content.XamlRoot
+        };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+        _chaseSteps.Clear();
+        SaveChase();
+    }
+
+    private void ChaseStepsView_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
+        _chaseSteps = ChaseStepsView.Items.OfType<Grid>().Select(g => (int)g.Tag).ToList();
+        var moved = args.Items.OfType<Grid>().Select(g => ChaseStepsView.Items.IndexOf(g)).ToList();
+        SaveChase(moved);
+    }
+
+    private void OpenStepScene()
+    {
+        var sel = SelectedStepIndices();
+        if (sel.Count != 1) return;
+        int s = _chaseSteps[sel[0]];
+        _bank = s / Dc192Image.ScenesPerBank;
+        _scene = s % Dc192Image.ScenesPerBank;
+        BankBox.SelectedIndex = _bank;
+        LoadScene();
+        Nav.SelectedItem = Nav.MenuItems.OfType<NavigationViewItem>().First(i => (string)i.Tag == "scenes");
+    }
+
+    private void ChaseOpen_Click(object sender, RoutedEventArgs e) => OpenStepScene();
+    private void ChaseStepsView_DoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e) => OpenStepScene();
 
     // ===================== connection =====================
     private void ConnMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -838,6 +1002,7 @@ public sealed partial class MainWindow : Window
         ScenesPage.Visibility = tag == "scenes" ? Visibility.Visible : Visibility.Collapsed;
         ControlPage.Visibility = tag == "control" ? Visibility.Visible : Visibility.Collapsed;
         ChasesPage.Visibility = tag == "chases" ? Visibility.Visible : Visibility.Collapsed;
+        if (tag == "chases") RefreshChases();
         ConnectionPage.Visibility = tag == "connection" ? Visibility.Visible : Visibility.Collapsed;
         HelpPage.Visibility = tag == "help" ? Visibility.Visible : Visibility.Collapsed;
     }

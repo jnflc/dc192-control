@@ -10,6 +10,7 @@ Szenen-Editor und Fernsteuerung für das DMX-Pult **Botex DC-192**. Es gibt eine
 
 - **Szenen lesen, bearbeiten und zurückschreiben:** alle 30 Bänke × 8 Szenen × 192 Kanäle, über die vordere Buchse des Pults. Die ist in Wahrheit RS-485 und kein USB, siehe [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Farbwahl:** pro Gerät einen Lampentyp wählen (RGB, RGBW, Dimmer + RGB + Strobe … oder eigene Belegung wie `DRGBS`), dann Farbe per Schnellwahl oder Farbrad setzen. Geräte mit mehreren Zellen (z. B. `RGBWRGBWRGBWRGBW`) bekommen einen Farbwähler pro Segment. Es gibt auch eine Farbe für alle Geräte auf einmal. Die Lampentypen speichert nur die App.
+- **Chase-Editor:** Steps aus Bank und Szene zusammenstellen, ganze Bänke einfügen, umsortieren, löschen. Format siehe [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Live-Steuerung per MIDI:** Bank, Szene, Chase, Audio, Auto, Blackout. Dazu ein MIDI-Monitor für die USB-MIDI-Buchse hinten.
 - **Sicherungen** als `.bin`-Dateien im Rohformat des Pults (64 KiB).
 
@@ -68,7 +69,9 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | Windows-App | Szenen-Editor mit echten Pult-Daten, USB-Verbindung, alle Seiten geprüft |
 | iOS-App | baut in GitHub Actions, nicht auf einem Gerät getestet |
 | MIDI-Ausgang (App → Pult) | nicht getestet |
-| Chase-Format, Fade/Speed | nicht entschlüsselt, Chases nur Anzeige |
+| Chase-Format | entschlüsselt per Differenz-Experiment am Pult; Editor Windows geprüft (Bytes identisch zum Pult-Format), iOS nur gebaut, Senden eines bearbeiteten Chase ans Pult noch nicht getestet |
+| Fade/Speed | werden nicht gespeichert (reine Live-Fader) |
+| Einstellungsblock 0x0100 | noch nicht entschlüsselt |
 | Pult lesen/schreiben mit Firmware v2 | **am Pult bestätigt** (Rückmeldung 2026-12-06) |
 | Farbwahl inkl. Segmente | Windows geprüft (Anzeige, Farbrad, Segmentleisten); iOS nur gebaut |
 

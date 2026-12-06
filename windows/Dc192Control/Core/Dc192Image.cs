@@ -7,7 +7,7 @@ namespace Dc192Control.Core;
 /// 64 KiB memory image of the Botex DC-192 (as read/written over the front RS-485 port).
 /// Layout (see docs/PROTOCOL.md):
 ///   0x0100        header "AA 55 AA 55 00 00 00 01"
-///   0x0200+n*256  chase n (0..11), experimental: [step count][scene indices]
+///   0x0200+n*256  chase n (0..11): N, N step bytes (scene<<5|bank), ~N, "99 66"
 ///   0x0E00+s*256  scene s = bank*8 + scene (0..239):
 ///                 +0x00 "99 66", +0x02..0xC1 192 channel values (fixture-major: fixture*16 + channel),
 ///                 +0xC2 "99 66", rest 0x00
@@ -112,20 +112,54 @@ public sealed class Dc192Image
         Data[o + 0xC2] = 0x99; Data[o + 0xC3] = 0x66;
     }
 
-    // ---- chases (experimental, read-only in the UI) ----
-    public int ChaseStepCount(int chase)
-    {
-        int n = Data[ChaseBase + chase * BlockSize];
-        return n is 0xFF ? 0 : n;
-    }
+    // ---- chases ----
+    // Block: N, N step bytes, ~N, "99 66"; rest of the block is stale data. Empty chase: N = 0.
+    // Step byte = scene << 5 | bank (scene 0..7, bank 0..29). Steps reference scenes, they hold no channel values.
+    public const int MaxChaseSteps = 240;
 
-    public IReadOnlyList<int> ChaseSteps(int chase)
+    public static int StepToScene(byte step) => (step & 0x1F) * ScenesPerBank + (step >> 5);
+    public static byte SceneToStep(int index) => (byte)((index % ScenesPerBank) << 5 | index / ScenesPerBank);
+
+    /// <summary>Scene indices (bank*8 + scene) of the chase steps, in playback order.</summary>
+    public List<int> ChaseSteps(int chase)
     {
         int o = ChaseBase + chase * BlockSize;
-        int n = Math.Min(ChaseStepCount(chase), BlockSize - 1);
-        var l = new List<int>(n);
-        for (int i = 0; i < n; i++) l.Add(Data[o + 1 + i]);
+        int n = Data[o];
+        var l = new List<int>();
+        if (n == 0 || n > MaxChaseSteps) return l;
+        for (int i = 0; i < n; i++)
+        {
+            int s = StepToScene(Data[o + 1 + i]);
+            if (s < SceneCount) l.Add(s);
+        }
         return l;
+    }
+
+    /// <summary>True when the block has the structure the console writes (count, steps, ~count, 99 66).</summary>
+    public bool ChaseLooksValid(int chase)
+    {
+        int o = ChaseBase + chase * BlockSize;
+        int n = Data[o];
+        if (n == 0) return true;
+        if (n > MaxChaseSteps) return false;
+        return Data[o + 1 + n] == (byte)~n && Data[o + 2 + n] == 0x99 && Data[o + 3 + n] == 0x66;
+    }
+
+    public void SetChaseSteps(int chase, IReadOnlyList<int> scenes)
+    {
+        if (scenes.Count > MaxChaseSteps) throw new ArgumentException($"Ein Chase hat höchstens {MaxChaseSteps} Steps.");
+        int o = ChaseBase + chase * BlockSize;
+        Array.Fill(Data, (byte)0xFF, o, BlockSize);
+        int n = scenes.Count;
+        Data[o] = (byte)n;
+        if (n > 0)
+        {
+            for (int i = 0; i < n; i++) Data[o + 1 + i] = SceneToStep(scenes[i]);
+            Data[o + 1 + n] = (byte)~n;
+            Data[o + 2 + n] = 0x99;
+            Data[o + 3 + n] = 0x66;
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     public int RecordedSceneCount
