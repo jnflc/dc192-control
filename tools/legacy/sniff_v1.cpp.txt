@@ -1,0 +1,182 @@
+// Link mode: the DC-192 front "USB" socket is an RS-485 pair (D+ = A, D- = B), 37500 baud 8N1,
+// used by the original "ULink" cable / "USB MEM stick". GPIO20 (D+) / GPIO19 (D-) of the ESP32-S3.
+// RX: UART1 reads D+. TX: UART1 TXD is routed to D+ and, inverted, to D- only while sending.
+
+#include <Arduino.h>
+#include "driver/gpio.h"
+#include "driver/uart.h"
+#include "soc/usb_serial_jtag_reg.h"
+#include "soc/gpio_sig_map.h"
+#include "rom/gpio.h"
+#include "soc/io_mux_reg.h"
+#include "hal/gpio_types.h"
+#include "driver/gpio.h"
+
+static const int PIN_DM = 19;
+static const int PIN_DP = 20;
+static const uart_port_t LINK = UART_NUM_1;
+static uint32_t g_baud = 37500;
+static uint8_t* g_cap = nullptr;          // capture of everything received
+static const uint32_t CAP_MAX = 4 * 1024 * 1024;
+static volatile uint32_t g_capN = 0;
+static bool g_echoHex = true;
+
+static volatile uint32_t g_edges = 0;
+static void edgeCount(void*) { g_edges++; }
+
+static void releaseUsbPads() {
+  CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_USB_PAD_ENABLE);
+  CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_DP_PULLUP);
+  CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_DM_PULLUP);
+  CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_DP_PULLDOWN);
+  CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_DM_PULLDOWN);
+  SET_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
+}
+
+static void pinsInput() {
+  // gpio_config() also detaches the pads from the RTC/ADC domain (analogRead leaves them there)
+  gpio_config_t io = {};
+  io.pin_bit_mask = (1ULL << PIN_DM) | (1ULL << PIN_DP);
+  io.mode = GPIO_MODE_INPUT;
+  io.pull_up_en = GPIO_PULLUP_DISABLE;
+  io.pull_down_en = GPIO_PULLDOWN_DISABLE;
+  io.intr_type = GPIO_INTR_DISABLE;
+  gpio_config(&io);
+  gpio_set_intr_type((gpio_num_t)PIN_DM, GPIO_INTR_ANYEDGE);
+  gpio_matrix_out(PIN_DP, SIG_GPIO_OUT_IDX, false, false);
+  gpio_matrix_out(PIN_DM, SIG_GPIO_OUT_IDX, false, false);
+  gpio_set_direction((gpio_num_t)PIN_DP, GPIO_MODE_INPUT);
+  gpio_set_direction((gpio_num_t)PIN_DM, GPIO_MODE_INPUT);
+  gpio_set_pull_mode((gpio_num_t)PIN_DP, GPIO_FLOATING);
+  gpio_set_pull_mode((gpio_num_t)PIN_DM, GPIO_FLOATING);
+}
+
+static void linkBegin() {
+  uart_config_t cfg = {};
+  cfg.baud_rate = (int)g_baud;
+  cfg.data_bits = UART_DATA_8_BITS;
+  cfg.parity = UART_PARITY_DISABLE;
+  cfg.stop_bits = UART_STOP_BITS_1;
+  cfg.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+  cfg.source_clk = UART_SCLK_APB;
+  if (!uart_is_driver_installed(LINK)) uart_driver_install(LINK, 32768, 4096, 0, nullptr, 0);
+  uart_param_config(LINK, &cfg);
+  pinsInput();
+  uart_set_pin(LINK, UART_PIN_NO_CHANGE, PIN_DP, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+  static bool isr = false;
+  if (!isr) {
+    gpio_set_intr_type((gpio_num_t)PIN_DM, GPIO_INTR_ANYEDGE);
+    gpio_install_isr_service(0);
+    gpio_isr_handler_add((gpio_num_t)PIN_DM, edgeCount, nullptr);
+    gpio_intr_enable((gpio_num_t)PIN_DM);
+    isr = true;
+  }
+}
+
+static bool g_hold = false;
+static bool g_driving = false;
+
+void linkSend(const uint8_t* data, size_t n) {
+  if (!g_driving) {
+  // drive the pair differentially only while transmitting
+  gpio_set_level((gpio_num_t)PIN_DP, 1);
+  gpio_set_level((gpio_num_t)PIN_DM, 0);
+  gpio_set_direction((gpio_num_t)PIN_DP, GPIO_MODE_OUTPUT);
+  gpio_set_direction((gpio_num_t)PIN_DM, GPIO_MODE_OUTPUT);
+  gpio_matrix_out(PIN_DP, U1TXD_OUT_IDX, false, false);
+  gpio_matrix_out(PIN_DM, U1TXD_OUT_IDX, true, false);
+  g_driving = true;
+  }
+  uart_write_bytes(LINK, (const char*)data, n);
+  if (g_hold) return;
+  uart_wait_tx_done(LINK, pdMS_TO_TICKS(60000));
+  delayMicroseconds(60);
+  g_driving = false;
+  pinsInput();
+  uart_set_pin(LINK, UART_PIN_NO_CHANGE, PIN_DP, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+}
+
+uint32_t linkAvailableCapture() { return g_capN; }
+const uint8_t* linkCapture() { return g_cap; }
+void linkClearCapture() { g_capN = 0; }
+
+static void levels() {
+  uint32_t dm = analogReadMilliVolts(PIN_DM), dp = analogReadMilliVolts(PIN_DP);
+  pinsInput();
+  uart_set_pin(LINK, UART_PIN_NO_CHANGE, PIN_DP, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+  Serial.printf("# LVL dm=%lumV dp=%lumV%s\n", (unsigned long)dm, (unsigned long)dp,
+                (dp > 2900 ? "  (D+ driven high: console RS-485 driver active)" : ""));
+}
+
+static int hexv(char c) { return c <= '9' ? c - '0' : (c | 32) - 'a' + 10; }
+
+void sniffSetup() {
+  g_cap = (uint8_t*)ps_malloc(CAP_MAX);
+  releaseUsbPads();
+  linkBegin();
+  Serial.printf("# LINK mode: RS-485 on D+/D- @%lu 8N1. Commands: L levels | B<baud> | TX <hex> | TA <ascii> | "
+                "UD dump capture | C clear | Q quiet/verbose | M0 stick mode\n", (unsigned long)g_baud);
+  levels();
+}
+
+void sniffCommand(String& s) {
+  if (s == "L") levels();
+  else if (s.startsWith("B")) { g_baud = s.substring(1).toInt(); linkBegin(); Serial.printf("# baud=%lu\n", (unsigned long)g_baud); }
+  else if (s.startsWith("TX ")) {
+    String h = s.substring(3); h.replace(" ", "");
+    size_t n = h.length() / 2;
+    uint8_t* b = (uint8_t*)malloc(n + 1);
+    for (size_t i = 0; i < n; i++) b[i] = (hexv(h[i * 2]) << 4) | hexv(h[i * 2 + 1]);
+    linkSend(b, n); free(b);
+    Serial.printf("# sent %u bytes\n", (unsigned)n);
+  } else if (s.startsWith("TA ")) {
+    String a = s.substring(3);
+    linkSend((const uint8_t*)a.c_str(), a.length());
+    Serial.printf("# sent %u ascii bytes\n", (unsigned)a.length());
+  } else if (s.startsWith("TXH ")) {  // streamed send with ack, for flow control
+    String h = s.substring(4);
+    size_t n = h.length() / 2;
+    uint8_t* b = (uint8_t*)malloc(n + 1);
+    for (size_t i = 0; i < n; i++) b[i] = (hexv(h[i * 2]) << 4) | hexv(h[i * 2 + 1]);
+    linkSend(b, n); free(b);
+    Serial.println("# K");
+  } else if (s.startsWith("HOLD")) {
+    g_hold = s.endsWith("1");
+    if (!g_hold && g_driving) { uart_wait_tx_done(LINK, pdMS_TO_TICKS(60000)); delayMicroseconds(60); g_driving = false; pinsInput(); }
+    Serial.printf("# hold=%d\n", g_hold);
+  } else if (s == "UD") {
+    Serial.printf("# UDUMP %lu\n", (unsigned long)g_capN);
+    static const char* hx = "0123456789abcdef";
+    char line[129];
+    for (uint32_t i = 0; i < g_capN; i += 64) {
+      int k = 0;
+      for (uint32_t j = i; j < g_capN && j < i + 64; j++) { line[k++] = hx[g_cap[j] >> 4]; line[k++] = hx[g_cap[j] & 15]; }
+      line[k] = 0;
+      Serial.print("H "); Serial.println(line);
+    }
+    Serial.println("# END");
+  } else if (s == "C") { g_capN = 0; Serial.println("# cleared"); }
+  else if (s == "Q") { g_echoHex = !g_echoHex; Serial.printf("# echo=%d\n", g_echoHex); }
+}
+
+void sniffLoop() {
+  static uint8_t buf[512];
+  static uint32_t lastRx = 0, lastLvl = 0;
+  size_t avail = 0;
+  uart_get_buffered_data_len(LINK, &avail);
+  if (avail) {
+    int n = uart_read_bytes(LINK, buf, avail > sizeof(buf) ? sizeof(buf) : avail, 0);
+    if (n > 0) {
+      for (int i = 0; i < n && g_capN < CAP_MAX; i++) g_cap[g_capN++] = buf[i];
+      if (g_echoHex) {
+        Serial.print("U ");
+        for (int i = 0; i < n; i++) { char c = buf[i]; Serial.write((c >= 32 && c < 127) ? c : '.'); }
+        Serial.println();
+      }
+      lastRx = millis();
+    }
+  }
+  static uint32_t lastE = 0, lastEp = 0;
+  if (millis() - lastEp > 1000) { lastEp = millis(); if (g_edges != lastE) { Serial.printf("# D- edges=%lu rx=%lu\n", (unsigned long)g_edges, (unsigned long)g_capN); lastE = g_edges; } }
+
+}

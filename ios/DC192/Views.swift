@@ -1,0 +1,397 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+@main
+struct DC192App: App {
+    @StateObject private var state = AppState()
+    @StateObject private var midi = MidiManager()
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environmentObject(state)
+                .environmentObject(midi)
+        }
+    }
+}
+
+enum AppSection: String, CaseIterable, Identifiable {
+    case scenes = "Szenen", control = "Live-Steuerung", chases = "Chases", connection = "Verbindung", help = "Hilfe"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .scenes: return "slider.vertical.3"
+        case .control: return "pianokeys"
+        case .chases: return "repeat"
+        case .connection: return "wifi"
+        case .help: return "questionmark.circle"
+        }
+    }
+}
+
+struct ContentView: View {
+    @EnvironmentObject var state: AppState
+    @State private var selection: AppSection? = .scenes
+
+    var body: some View {
+        NavigationSplitView {
+            List(AppSection.allCases, selection: $selection) { s in
+                Label(s.rawValue, systemImage: s.icon).tag(s)
+            }
+            .navigationTitle("DC-192")
+        } detail: {
+            NavigationStack {
+                switch selection ?? .scenes {
+                case .scenes: ScenesView()
+                case .control: ControlView()
+                case .chases: ChasesView()
+                case .connection: ConnectionView()
+                case .help: HelpView()
+                }
+            }
+        }
+        .sheet(isPresented: $state.transferRunning) { TransferSheet() }
+        .alert("DC-192", isPresented: Binding(get: { state.message != nil }, set: { if !$0 { state.message = nil } })) {
+            Button("OK", role: .cancel) { state.message = nil }
+        } message: { Text(state.message ?? "") }
+        .task { await state.refreshStatus() }
+    }
+}
+
+// MARK: - Scenes
+
+struct ScenesView: View {
+    @EnvironmentObject var state: AppState
+    @State private var importing = false
+    @State private var exporting = false
+    @State private var confirmSend = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .bottom, spacing: 16) {
+                    Picker("Bank", selection: $state.bank) {
+                        ForEach(0..<Dc192Image.banks, id: \.self) { Text("Bank \($0 + 1)").tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    HStack(spacing: 6) {
+                        ForEach(0..<Dc192Image.scenesPerBank, id: \.self) { s in
+                            let idx = Dc192Image.sceneIndex(bank: state.bank, scene: s)
+                            Button { state.scene = s } label: {
+                                Text(state.image.isRecorded(idx) ? "\(s + 1)" : "\(s + 1)·")
+                                    .frame(minWidth: 34, minHeight: 34)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(s == state.scene ? .accentColor : .secondary)
+                        }
+                    }
+                    Spacer()
+                }
+                HStack {
+                    Text(Dc192Image.sceneName(state.sceneIndex)).font(.headline)
+                    if !state.image.isRecorded(state.sceneIndex) {
+                        Text("leer – wird beim Bearbeiten angelegt").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Kopieren") { state.clipboard = state.image.scene(state.sceneIndex) }
+                    Button("Einfügen") { if let c = state.clipboard { state.image.setScene(state.sceneIndex, c) } }
+                        .disabled(state.clipboard == nil)
+                    Button("Alle auf 0", role: .destructive) { state.image.clearScene(state.sceneIndex) }
+                }
+                .buttonStyle(.bordered)
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 480), spacing: 12)], spacing: 12) {
+                    ForEach(0..<Dc192Image.fixtures, id: \.self) { f in FixtureCard(fixture: f) }
+                }
+            }
+            .padding()
+        }
+        .navigationTitle("Szenen")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Menu {
+                    Button { importing = true } label: { Label("Datei öffnen", systemImage: "folder") }
+                    Button { exporting = true } label: { Label("Datei sichern", systemImage: "square.and.arrow.up") }
+                } label: { Label("Datei", systemImage: "doc") }
+                Button { state.readFromConsole() } label: { Label("Vom Pult lesen", systemImage: "arrow.down.circle") }
+                Button { confirmSend = true } label: { Label("An Pult senden", systemImage: "arrow.up.circle") }
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+            guard case let .success(url) = result else { return }
+            let ok = url.startAccessingSecurityScopedResource()
+            defer { if ok { url.stopAccessingSecurityScopedResource() } }
+            if let d = try? Data(contentsOf: url), state.load(bytes: [UInt8](d)) {
+                state.message = "\(url.lastPathComponent) geladen (\(state.image.recordedSceneCount) Szenen belegt)."
+            } else {
+                state.message = "Die Datei ist kein DC-192-Abbild (genau 65 536 Byte erwartet)."
+            }
+        }
+        .fileExporter(isPresented: $exporting, document: BinDocument(bytes: state.image.data), contentType: .data,
+                      defaultFilename: "dc192.bin") { _ in }
+        .confirmationDialog("An Pult senden?", isPresented: $confirmSend, titleVisibility: .visible) {
+            Button("Senden", role: .destructive) { state.sendToConsole() }
+        } message: {
+            Text("Überschreibt den GESAMTEN Pult-Speicher.\n\nVorher: Schalter auf DMX, Pult aus, FIXTURE 2 + FIXTURE 3 + SCENE 2 gedrückt halten und einschalten – „rEAd“ blinkt.")
+        }
+    }
+}
+
+struct FixtureCard: View {
+    @EnvironmentObject var state: AppState
+    let fixture: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Gerät \(fixture + 1)").font(.headline)
+                Text("DMX \(fixture * 16 + 1)–\(fixture * 16 + 16)").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Voll") { setAll(255) }.font(.caption)
+                Button("Null") { setAll(0) }.font(.caption)
+            }
+            HStack(spacing: 4) {
+                ForEach(0..<Dc192Image.channelsPerFixture, id: \.self) { c in
+                    let ch = fixture * 16 + c
+                    VStack(spacing: 4) {
+                        Text("\(state.image.channel(state.sceneIndex, ch))")
+                            .font(.system(size: 10, design: .monospaced))
+                        VerticalFader(value: Binding(
+                            get: { Double(state.image.channel(state.sceneIndex, ch)) },
+                            set: { state.image.setChannel(state.sceneIndex, ch, UInt8(max(0, min(255, $0.rounded())))) }))
+                            .frame(width: 22, height: 170)
+                        Text("\(c + 1)").font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(uiColor: .secondarySystemBackground)))
+    }
+
+    private func setAll(_ v: UInt8) {
+        var s = state.image.scene(state.sceneIndex)
+        for c in 0..<16 { s[fixture * 16 + c] = v }
+        state.image.setScene(state.sceneIndex, s)
+    }
+}
+
+/// Touch-friendly vertical fader 0…255.
+struct VerticalFader: View {
+    @Binding var value: Double
+
+    var body: some View {
+        GeometryReader { g in
+            let h = g.size.height
+            let frac = value / 255
+            ZStack(alignment: .bottom) {
+                Capsule().fill(Color.secondary.opacity(0.25)).frame(width: 6)
+                Capsule().fill(Color.accentColor).frame(width: 6, height: max(6, h * frac))
+                Circle().fill(Color.white).shadow(radius: 1)
+                    .frame(width: 20, height: 20)
+                    .offset(y: -(h - 20) * frac)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                let f = 1 - min(max((v.location.y - 10) / max(h - 20, 1), 0), 1)
+                value = f * 255
+            })
+        }
+    }
+}
+
+// MARK: - Transfer
+
+struct TransferSheet: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(state.transferTitle).font(.title2.bold())
+            Text(state.transferText)
+            ProgressView(value: state.transferProgress)
+            Text(state.transferStatus).foregroundStyle(.secondary)
+            HStack { Spacer(); Button("Abbrechen", role: .cancel) { state.cancelTransfer() }.buttonStyle(.bordered) }
+        }
+        .padding(24)
+        .interactiveDismissDisabled()
+        .presentationDetents([.medium])
+    }
+}
+
+// MARK: - Live control
+
+struct ControlView: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var midi: MidiManager
+    @AppStorage("midiChannel") private var channel = 1
+    @AppStorage("midiDest") private var destName = ""
+    @State private var sourceName = ""
+
+    private var destination: MidiEndpoint? { midi.destinations.first { $0.name == destName } }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Ausgang", selection: $destName) {
+                    Text("Bridge (DIN-MIDI am ESP32)").tag("")
+                    ForEach(midi.destinations) { Text($0.name).tag($0.name) }
+                }
+                Stepper("Kanal \(channel)", value: $channel, in: 1...16)
+            } footer: {
+                Text("Das Pult nimmt MIDI am DIN-Eingang MIDI IN an, wenn der Schalter auf DMX steht. Ausgang: ein MIDI-Interface an MIDI IN des Pults oder die Bridge.")
+            }
+            Section("Bänke") { grid(count: 30, cols: 10) { Dc192Midi.bank($0) } }
+            Section("Szenen") { grid(count: 8, cols: 8) { Dc192Midi.scene($0) } }
+            Section("Chases") { grid(count: 12, cols: 6) { Dc192Midi.chase($0) } }
+            Section {
+                HStack {
+                    Button("Audio") { send(Dc192Midi.audio) }.buttonStyle(.bordered)
+                    Button("Auto") { send(Dc192Midi.auto) }.buttonStyle(.bordered)
+                    Button("Blackout") { send(Dc192Midi.blackout) }.buttonStyle(.borderedProminent)
+                }
+            }
+            Section {
+                Picker("Eingang", selection: $sourceName) {
+                    Text("(aus)").tag("")
+                    ForEach(midi.sources) { Text($0.name).tag($0.name) }
+                }
+                .onChange(of: sourceName) { n in midi.listen(to: midi.sources.first { $0.name == n }) }
+                ForEach(midi.log, id: \.self) { Text($0).font(.system(.caption, design: .monospaced)) }
+            } header: { Text("MIDI-Monitor") } footer: {
+                Text("Steht der Schalter auf MIDI, meldet das Pult über die hintere USB-Buchse („USB MIDI“, am iPad per USB-C-Adapter) jeden Tastendruck.")
+            }
+        }
+        .navigationTitle("Live-Steuerung")
+        .toolbar { Button { midi.refresh() } label: { Label("Aktualisieren", systemImage: "arrow.clockwise") } }
+    }
+
+    private func send(_ note: Int) { state.sendNote(note, channel: channel, midi: midi, destination: destination) }
+
+    private func grid(count: Int, cols: Int, note: @escaping (Int) -> Int) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: cols), spacing: 6) {
+            ForEach(0..<count, id: \.self) { i in
+                Button { send(note(i)) } label: { Text("\(i + 1)").frame(maxWidth: .infinity, minHeight: 36) }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+// MARK: - Chases
+
+struct ChasesView: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        List {
+            Section {
+                Text("Experimentell: Das Chase-Format ist noch nicht vollständig entschlüsselt. Angezeigt wird die Interpretation „Schrittzahl + Szenen-Indizes“. Beim Senden bleibt der Chase-Speicher unverändert.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(0..<Dc192Image.chases, id: \.self) { c in
+                let steps = state.image.chaseSteps(c)
+                HStack {
+                    Text("Chase \(c + 1)").bold()
+                    Spacer()
+                    Text(steps.isEmpty ? "leer" : "\(steps.count) Schritt(e): " + steps.map { "#\($0)" }.joined(separator: ", "))
+                        .font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("Chases")
+    }
+}
+
+// MARK: - Connection
+
+struct ConnectionView: View {
+    @EnvironmentObject var state: AppState
+    @StateObject private var browser = BridgeBrowser()
+    @State private var ssid = ""
+    @State private var password = ""
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Adresse", text: $state.host)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                Button("Verbindung prüfen") { Task { await state.refreshStatus() } }
+                if let s = state.status {
+                    LabeledContent("Firmware", value: s.fw)
+                    LabeledContent("WLAN", value: "\(s.wifi) \(s.ssid) \(s.ip)")
+                    LabeledContent("Abbild in der Bridge", value: s.image_valid ? "vorhanden" : "–")
+                } else if let e = state.statusError {
+                    Text("Nicht erreichbar: \(e)").foregroundStyle(.red)
+                }
+            } header: { Text("Bridge") } footer: {
+                Text("Die ESP32-S3-Bridge steckt in der vorderen „USB PORT“-Buchse des Pults. Im Heimnetz heißt sie dc192.local. Ohne eingerichtetes WLAN öffnet sie das Netz „DC192-Bridge“ (Passwort dc192bridge) – dann Adresse 192.168.4.1 verwenden.")
+            }
+            if !browser.found.isEmpty {
+                Section("Gefunden (Bonjour)") {
+                    ForEach(browser.found, id: \.self) { h in
+                        Button(h) { state.host = h; Task { await state.refreshStatus() } }
+                    }
+                }
+            }
+            Section {
+                TextField("WLAN-Name (SSID)", text: $ssid).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField("WLAN-Passwort", text: $password)
+                Button("An Bridge übertragen") {
+                    let b = state.bridge, s = ssid, p = password
+                    password = ""
+                    Task {
+                        try? await b.setWifi(ssid: s, password: p)
+                        state.message = "WLAN-Daten übertragen. Die Bridge startet neu und ist danach als dc192.local im Netz „\(s)“ erreichbar."
+                    }
+                }
+                .disabled(ssid.isEmpty)
+            } header: { Text("WLAN der Bridge einrichten") }
+        }
+        .navigationTitle("Verbindung")
+        .onAppear { browser.start() }
+        .onDisappear { browser.stop() }
+    }
+}
+
+// MARK: - Help
+
+struct HelpView: View {
+    var body: some View {
+        ScrollView {
+            Text(helpText).padding().frame(maxWidth: 760, alignment: .leading)
+        }
+        .navigationTitle("Hilfe")
+    }
+
+    private var helpText: String {
+        """
+        Die vordere „USB PORT“-Buchse des Botex DC-192 ist eine RS-485-Datenleitung. Über sie gibt das Pult seinen kompletten Speicher (64 KB: 240 Szenen, 12 Chases, Einstellungen) aus und nimmt ihn wieder an. Die ESP32-S3-Bridge steckt dort und reicht die Daten per WLAN an diese App weiter.
+
+        PULT LESEN
+        1. Schalter auf DMX, Pult aus.
+        2. FIXTURE 2 + FIXTURE 3 + SCENE 1 halten und einschalten → „rEAd“.
+        3. In der App „Vom Pult lesen“.
+        4. SCENE 7 + SCENE 8 halten, bis „101“ erscheint.
+
+        PULT SCHREIBEN
+        1. Schalter auf DMX, Pult aus.
+        2. FIXTURE 2 + FIXTURE 3 + SCENE 2 halten und einschalten → „rEAd“ blinkt.
+        3. In der App „An Pult senden“. Das Pult zeigt „reCe“, dann „101“.
+        4. Pult aus- und wieder einschalten.
+
+        SZENEN
+        30 Bänke × 8 Szenen, je 192 Kanäle (12 Geräte × 16 Kanäle). „3·“ = Szene im Pult leer.
+        Die App speichert automatisch; jede gelesene Sicherung liegt in der Dateien-App unter „DC-192“.
+
+        LIVE-STEUERUNG (MIDI)
+        Noten 0–11 Chase 1–12, 12–19 Szene 1–8, 20–49 Bank 1–30, 50 Audio, 51 Auto, 52 Blackout.
+        Das Pult hört nur am DIN-Eingang MIDI IN (Schalter auf DMX). Die hintere USB-Buchse meldet im MIDI-Betrieb die Tastendrücke.
+        """
+    }
+}

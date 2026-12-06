@@ -1,0 +1,91 @@
+# Botex DC-192: Schnittstellen und Speicherformat
+
+Alles hier wurde am echten Gerät (Thomann-Art. 391103) ermittelt und überprüft. Stand: 2026-12-06.
+
+## 1. Vordere Buchse „USB PORT“: RS-485, kein USB
+
+Die USB-A-Buchse vorne ist mechanisch USB, elektrisch aber eine **RS-485-Leitung**:
+
+| USB-Pin | Signal |
+|---|---|
+| 1 VBUS | +5 V vom Pult |
+| 2 D− | RS-485 **B** |
+| 3 D+ | RS-485 **A** |
+| 4 GND | Masse |
+
+- **37 500 Baud, 8N1**, Halbduplex, ASCII-Text
+- Ruhepegel: das Pult zieht beide Leitungen auf ca. 3,1 V hoch, solange es selbst nicht sendet. Sendet es, liegt D+ bei ≥ 3,1 V und D− bei ca. 1,3 V.
+- Ein USB-Stick oder USB-Gerät wird **nicht** erkannt („Fail“). Das Originalzubehör (Botex „USB MEM stick“ / ULink) ist ein RS-485-Speicher.
+
+### 1.1 Datenstrom (in beiden Richtungen gleich)
+
+```
+für addr = 0x0000, 0x0080, … 0xFF80 (512 Pakete):
+    "5A5A5A5A" + "%04X" % addr + 128 Datenbytes als Großbuchstaben-Hex (256 Zeichen) + "NNNNNNNNNN"
+Abschluss:
+    "5A5A5A5A" "A5A5A5A5" "END"
+```
+
+Ein kompletter Durchlauf umfasst 142 355 Zeichen, also rund 38 s reine Leitungszeit.
+
+### 1.2 Pult → Empfänger (Speicher auslesen)
+
+1. Schalter MIDI/DMX auf **DMX**, Pult aus.
+2. **FIXTURE 2 + FIXTURE 3 + SCENE 1** gedrückt halten und einschalten. Das Display zeigt „rEAd“.
+3. **SCENE 7 + SCENE 8** gedrückt halten. Die Daten fließen nur, solange beide Tasten gehalten werden. Am Ende zeigt das Display „101“.
+
+### 1.3 Sender → Pult (Speicher schreiben)
+
+1. Schalter auf **DMX**, Pult aus.
+2. **FIXTURE 2 + FIXTURE 3 + SCENE 2** gedrückt halten und einschalten. „rEAd“ blinkt, das Pult hört zu.
+3. Den Datenstrom senden. Während des Empfangs zeigt das Pult „reCe“, danach „101“.
+4. Pult aus- und wieder einschalten.
+
+Pausen zwischen den Paketen werden toleriert; getestet mit bis zu 200 ms. Die Bridge sendet mit 50 ms Pause.
+
+## 2. Speicherbild (64 KiB)
+
+| Adresse | Inhalt |
+|---|---|
+| `0x0000–0x00FF` | `FF` |
+| `0x0100` | Kopf `AA 55 AA 55 00 00 00 01`, dann `00`; bei `0x01C6` `99 66` |
+| `0x0200 + n·0x100` | **Chase n** (n = 0…11). Experimentell: Byte 0 = Schrittzahl, danach Szenen-Indizes |
+| `0x0E00 + s·0x100` | **Szene s** = Bank·8 + Szene (s = 0…239) |
+
+### 2.1 Szenenblock (256 Byte)
+
+| Offset | Inhalt |
+|---|---|
+| `+0x00` | `99 66`: Marke „Szene belegt“ |
+| `+0x02 … +0xC1` | 192 Kanalwerte 0…255, geräteweise: Gerät f (0…11), Kanal c (0…15) liegt bei `+2 + f·16 + c` (entspricht DMX-Kanal f·16 + c + 1) |
+| `+0xC2` | `99 66`: Endmarke |
+| `+0xC4 … +0xFF` | `00` |
+
+Nie belegte Szenen enthalten Werksmüll ohne Marken (z. B. `FF FF FF F9 FF FF FF F5 00 …` oder `00 37 37 …`). Die Apps behandeln einen Block ohne beide Marken als leer. Beim Bearbeiten legen sie ihn mit Marken und Nullen neu an.
+
+Der Speicher verhält sich wie ein 24C512-EEPROM (64 KiB, 128-Byte-Seiten = Paketgröße).
+
+### 2.2 Offen
+
+- Chase-Format: Hypothese „Schrittzahl + Szenen-Index je Schritt“, noch nicht durch Experiment bestätigt. Ob die Indizes bei 0 oder 1 beginnen, ist unbekannt.
+- Fade-/Speed-Einstellungen und Gerätezuordnung: noch nicht lokalisiert.
+- Nächster Schritt: ein Differenz-Experiment. Am Pult eine bekannte Änderung machen, neu auslesen und mit `captures/dump_2026-12-06.bin` vergleichen.
+
+## 3. Hintere Buchse USB-B: USB-MIDI (CH345)
+
+- Erscheint als „USB MIDI“ (Eingang) und „MIDIOUT2 (USB MIDI)“ (Ausgang), klassenkonform, braucht keinen Treiber.
+- **Schalter auf MIDI:** Das Pult arbeitet als Controller und meldet Tastendrücke als Note On auf Kanal 1 (Velocity 0x40 beim Drücken, 0x00 beim Loslassen). Dazu kommen CC0/CC3 und Program Change.
+- **Schalter auf DMX:** Über USB gesendete Noten haben **keine Wirkung**. Steuern geht nur über die DIN-Buchse MIDI IN.
+
+## 4. MIDI-Steuerung (DIN MIDI IN, Schalter auf DMX)
+
+| Note | Funktion |
+|---|---|
+| 0–11 | Chase 1–12 |
+| 12–19 | Szene 1–8 |
+| 20–49 | Bank 1–30 |
+| 50 | Audio |
+| 51 | Auto |
+| 52 | Blackout |
+
+Der MIDI-Kanal ist am Pult einstellbar (1–16).

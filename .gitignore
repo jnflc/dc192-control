@@ -1,0 +1,12 @@
+firmware/.pio/
+firmware/*.bin
+windows/**/bin/
+windows/**/obj/
+dist/
+ios/build/
+ios/*.xcodeproj/
+ios/Payload/
+ios/*.ipa
+*.user
+.vs/
+__pycache__/

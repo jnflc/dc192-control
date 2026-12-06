@@ -1,0 +1,586 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Dc192Control.Core;
+using Microsoft.UI;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+using Windows.Storage.Pickers;
+
+namespace Dc192Control;
+
+public sealed class AppSettings
+{
+    public int Mode { get; set; }
+    public string Port { get; set; } = "";
+    public string Host { get; set; } = "dc192.local";
+    public string MidiOut { get; set; } = "";
+    public int MidiChannel { get; set; } = 1;
+
+    public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DC192Control");
+    private static string FilePath => Path.Combine(Dir, "settings.json");
+
+    public static AppSettings Load()
+    {
+        try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new(); }
+        catch { return new(); }
+    }
+
+    public void Save()
+    {
+        Directory.CreateDirectory(Dir);
+        File.WriteAllText(FilePath, JsonSerializer.Serialize(this));
+    }
+}
+
+public sealed partial class MainWindow : Window
+{
+    private const string BridgeMidiName = "Bridge (DIN-MIDI am ESP32)";
+    private Dc192Image _img;
+    private int _bank, _scene;
+    private byte[]? _clip;
+    private IBridge? _bridge;
+    private readonly WinMidi _midi = new();
+    private readonly AppSettings _settings = AppSettings.Load();
+    private readonly Slider[] _sliders = new Slider[Dc192Image.Channels];
+    private readonly TextBlock[] _values = new TextBlock[Dc192Image.Channels];
+    private readonly ToggleButton[] _sceneButtons = new ToggleButton[Dc192Image.ScenesPerBank];
+    private bool _updating;
+    private readonly DispatcherQueueTimer _autosave;
+    private List<MidiPortInfo> _midiOuts = new(), _midiIns = new();
+
+    private static string WorkingCopy => Path.Combine(AppSettings.Dir, "arbeitskopie.bin");
+    private static string BackupDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DC-192 Sicherungen");
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        SystemBackdrop = new MicaBackdrop();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(TitleBar);
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(1400, 900));
+        try { AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico")); } catch { }
+
+        _img = LoadWorkingCopy();
+        _img.Changed += (_, _) => _autosave!.Start();
+        _autosave = DispatcherQueue.CreateTimer();
+        _autosave.Interval = TimeSpan.FromSeconds(1);
+        _autosave.IsRepeating = false;
+        _autosave.Tick += (_, _) => SaveWorkingCopy();
+
+        BuildScenesPage();
+        BuildControlPage();
+        HelpText.Text = HelpContent.Text;
+        PortRefresh_Click(null, null);
+        HostBox.Text = _settings.Host;
+        ConnMode.SelectedIndex = _settings.Mode;
+        MidiChannelBox.Value = _settings.MidiChannel;
+        LoadScene();
+        RefreshChases();
+        _ = MidiRefreshAsync();
+        _ = AutoConnectAsync();
+        Closed += (_, _) => { SaveWorkingCopy(); _bridge?.Dispose(); _midi.Dispose(); };
+    }
+
+    // ===================== working copy =====================
+    private static Dc192Image LoadWorkingCopy()
+    {
+        try { if (File.Exists(WorkingCopy)) return new Dc192Image(File.ReadAllBytes(WorkingCopy)); } catch { }
+        return new Dc192Image();
+    }
+
+    private void SaveWorkingCopy()
+    {
+        try { Directory.CreateDirectory(AppSettings.Dir); File.WriteAllBytes(WorkingCopy, _img.Data); } catch { }
+    }
+
+    private void ReplaceImage(Dc192Image img)
+    {
+        _img = img;
+        _img.Changed += (_, _) => _autosave.Start();
+        SaveWorkingCopy();
+        LoadScene();
+        RefreshChases();
+    }
+
+    // ===================== scenes page =====================
+    private void BuildScenesPage()
+    {
+        for (int b = 1; b <= Dc192Image.Banks; b++) BankBox.Items.Add($"Bank {b}");
+        BankBox.SelectedIndex = 0;
+        for (int s = 0; s < Dc192Image.ScenesPerBank; s++)
+        {
+            var tb = new ToggleButton { Content = $"{s + 1}", Width = 52, Height = 40, Tag = s };
+            tb.Click += (o, _) => { _scene = (int)((ToggleButton)o).Tag; LoadScene(); };
+            _sceneButtons[s] = tb;
+            SceneButtons.Children.Add(tb);
+        }
+
+        var card = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"];
+        var stroke = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
+        for (int f = 0; f < Dc192Image.Fixtures; f++)
+        {
+            var grid = new Grid { ColumnSpacing = 2 };
+            for (int c = 0; c < Dc192Image.ChannelsPerFixture; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
+            for (int c = 0; c < Dc192Image.ChannelsPerFixture; c++)
+            {
+                int ch = f * Dc192Image.ChannelsPerFixture + c;
+                var sp = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
+                var val = new TextBlock { Text = "0", FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, FontFamily = new FontFamily("Consolas") };
+                var sl = new Slider
+                {
+                    Orientation = Orientation.Vertical, Minimum = 0, Maximum = 255, StepFrequency = 1, Height = 190,
+                    HorizontalAlignment = HorizontalAlignment.Center, Tag = ch, IsThumbToolTipEnabled = true
+                };
+                ToolTipService.SetToolTip(sl, $"Gerät {f + 1}, Kanal {c + 1} (DMX {ch + 1})");
+                sl.ValueChanged += Slider_ValueChanged;
+                sp.Children.Add(val);
+                sp.Children.Add(sl);
+                sp.Children.Add(new TextBlock { Text = $"{c + 1}", FontSize = 11, Opacity = 0.6, HorizontalAlignment = HorizontalAlignment.Center });
+                Grid.SetColumn(sp, c);
+                grid.Children.Add(sp);
+                _sliders[ch] = sl;
+                _values[ch] = val;
+            }
+            var head = new Grid();
+            head.Children.Add(new TextBlock { Text = $"Gerät {f + 1}", FontWeight = FontWeights.SemiBold });
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
+            int fx = f;
+            var full = new HyperlinkButton { Content = "Voll", Padding = new Thickness(4, 0, 4, 0), FontSize = 12 };
+            full.Click += (_, _) => SetFixture(fx, 255);
+            var zero = new HyperlinkButton { Content = "Null", Padding = new Thickness(4, 0, 4, 0), FontSize = 12 };
+            zero.Click += (_, _) => SetFixture(fx, 0);
+            btns.Children.Add(full);
+            btns.Children.Add(zero);
+            head.Children.Add(btns);
+            var panel = new StackPanel { Spacing = 6 };
+            panel.Children.Add(head);
+            panel.Children.Add(new TextBlock { Text = $"DMX {f * 16 + 1}–{f * 16 + 16}", FontSize = 12, Opacity = 0.6 });
+            panel.Children.Add(grid);
+            FixturePanel.Children.Add(new Border
+            {
+                Child = panel, Background = card, BorderBrush = stroke, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 10, 10)
+            });
+        }
+    }
+
+    private int SceneIdx => Dc192Image.SceneIndex(_bank, _scene);
+
+    private void LoadScene()
+    {
+        _updating = true;
+        var v = _img.GetScene(SceneIdx);
+        for (int i = 0; i < Dc192Image.Channels; i++) { _sliders[i].Value = v[i]; _values[i].Text = v[i].ToString(); }
+        _updating = false;
+        UpdateSceneButtons();
+    }
+
+    private void UpdateSceneButtons()
+    {
+        for (int s = 0; s < Dc192Image.ScenesPerBank; s++)
+        {
+            bool rec = _img.IsRecorded(Dc192Image.SceneIndex(_bank, s));
+            _sceneButtons[s].IsChecked = s == _scene;
+            _sceneButtons[s].Content = rec ? $"{s + 1}" : $"{s + 1}·";
+            ToolTipService.SetToolTip(_sceneButtons[s], rec ? "Szene belegt" : "Szene leer (wird beim Bearbeiten angelegt)");
+        }
+        TitleState.Text = $"· {Dc192Image.SceneName(SceneIdx)} · {_img.RecordedSceneCount} Szenen belegt · {(_bridge?.Description ?? "keine Bridge")}";
+    }
+
+    private void Slider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        var sl = (Slider)sender;
+        int ch = (int)sl.Tag;
+        _values[ch].Text = ((int)e.NewValue).ToString();
+        if (_updating) return;
+        bool wasRecorded = _img.IsRecorded(SceneIdx);
+        _img.SetChannel(SceneIdx, ch, (byte)e.NewValue);
+        if (!wasRecorded) UpdateSceneButtons();
+    }
+
+    private void SetFixture(int f, byte value)
+    {
+        var v = _img.GetScene(SceneIdx);
+        for (int c = 0; c < Dc192Image.ChannelsPerFixture; c++) v[f * 16 + c] = value;
+        _img.SetScene(SceneIdx, v);
+        LoadScene();
+    }
+
+    private void BankBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (BankBox.SelectedIndex < 0) return;
+        _bank = BankBox.SelectedIndex;
+        if (_sliders[0] != null) LoadScene();
+    }
+
+    private void Copy_Click(object sender, RoutedEventArgs e)
+    {
+        _clip = _img.GetScene(SceneIdx);
+        PasteButton.IsEnabled = true;
+        ShowInfo($"{Dc192Image.SceneName(SceneIdx)} kopiert.", InfoBarSeverity.Informational);
+    }
+
+    private void Paste_Click(object sender, RoutedEventArgs e)
+    {
+        if (_clip == null) return;
+        _img.SetScene(SceneIdx, _clip);
+        LoadScene();
+    }
+
+    private void Zero_Click(object sender, RoutedEventArgs e)
+    {
+        _img.ClearScene(SceneIdx);
+        LoadScene();
+    }
+
+    private void ShowInfo(string msg, InfoBarSeverity sev, string? title = null)
+    {
+        Info.Title = title ?? "";
+        Info.Message = msg;
+        Info.Severity = sev;
+        Info.IsOpen = true;
+    }
+
+    // ===================== files =====================
+    private nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
+
+    private async void Open_Click(object sender, RoutedEventArgs e)
+    {
+        var p = new FileOpenPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(p, Hwnd);
+        p.FileTypeFilter.Add(".bin");
+        p.FileTypeFilter.Add("*");
+        var f = await p.PickSingleFileAsync();
+        if (f == null) return;
+        try
+        {
+            var img = new Dc192Image(await File.ReadAllBytesAsync(f.Path));
+            ReplaceImage(img);
+            ShowInfo($"{f.Name} geladen ({img.RecordedSceneCount} Szenen belegt).", InfoBarSeverity.Success);
+        }
+        catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error, "Datei nicht lesbar"); }
+    }
+
+    private async void Save_Click(object sender, RoutedEventArgs e)
+    {
+        var p = new FileSavePicker { SuggestedFileName = $"dc192_{DateTime.Now:yyyy-MM-dd}" };
+        WinRT.Interop.InitializeWithWindow.Initialize(p, Hwnd);
+        p.FileTypeChoices.Add("DC-192-Speicherabbild", new List<string> { ".bin" });
+        var f = await p.PickSaveFileAsync();
+        if (f == null) return;
+        await File.WriteAllBytesAsync(f.Path, _img.Data);
+        ShowInfo($"Gespeichert: {f.Path}", InfoBarSeverity.Success);
+    }
+
+    // ===================== console transfer =====================
+    private async Task<bool> EnsureBridgeAsync()
+    {
+        if (_bridge != null) return true;
+        if (await TryConnectAsync(false)) return true;
+        Nav.SelectedItem = Nav.MenuItems.OfType<NavigationViewItem>().First(i => (string)i.Tag == "connection");
+        ShowInfo("Bitte zuerst die Bridge verbinden (Seite „Verbindung“).", InfoBarSeverity.Warning);
+        return false;
+    }
+
+    private async Task<bool> RunWithProgressAsync(string title, string instructions,
+        Func<IProgress<(string text, double frac)>, CancellationToken, Task> work)
+    {
+        using var cts = new CancellationTokenSource();
+        var status = new TextBlock { Text = "…", Opacity = 0.8 };
+        var bar = new ProgressBar { Minimum = 0, Maximum = 1, Value = 0 };
+        var body = new StackPanel { Spacing = 12, MinWidth = 420 };
+        body.Children.Add(new TextBlock { Text = instructions, TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(bar);
+        body.Children.Add(status);
+        var dlg = new ContentDialog { Title = title, Content = body, CloseButtonText = "Abbrechen", XamlRoot = Content.XamlRoot };
+        Exception? error = null;
+        bool ok = false;
+        var progress = new Progress<(string text, double frac)>(p => { status.Text = p.text; bar.Value = p.frac; });
+        dlg.Opened += async (_, _) =>
+        {
+            try { await work(progress, cts.Token); ok = true; }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { error = ex; }
+            dlg.Hide();
+        };
+        await dlg.ShowAsync();
+        cts.Cancel();
+        if (error != null) ShowInfo(error.Message, InfoBarSeverity.Error, "Fehler");
+        return ok;
+    }
+
+    private async Task<bool> ConfirmAsync(string title, string text, string primary)
+    {
+        var dlg = new ContentDialog
+        {
+            Title = title, Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = primary, CloseButtonText = "Abbrechen", DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot
+        };
+        return await dlg.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    private async void ReadConsole_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await EnsureBridgeAsync()) return;
+        var b = _bridge!;
+        try { await b.ResetReceiveAsync(); }
+        catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error, "Bridge"); return; }
+        byte[]? data = null;
+        bool ok = await RunWithProgressAsync("Pult-Speicher lesen",
+            "1. Schalter MIDI/DMX auf DMX, Pult ausschalten.\n" +
+            "2. FIXTURE 2 + FIXTURE 3 + SCENE 1 gedrückt halten und das Pult einschalten – im Display steht „rEAd“.\n" +
+            "3. SCENE 7 + SCENE 8 gedrückt halten, bis „101“ erscheint (die Übertragung läuft nur, solange die Tasten gehalten werden).",
+            async (p, ct) => data = await Transfer.ReceiveFromConsoleAsync(b, p, ct));
+        if (!ok || data == null) return;
+        try
+        {
+            Directory.CreateDirectory(BackupDir);
+            var path = Path.Combine(BackupDir, $"dc192_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.bin");
+            await File.WriteAllBytesAsync(path, data);
+            var img = new Dc192Image(data);
+            ReplaceImage(img);
+            ShowInfo($"Gelesen: {img.RecordedSceneCount} Szenen belegt. Sicherung: {path}. Das Pult jetzt aus- und wieder einschalten.",
+                InfoBarSeverity.Success, "Pult gelesen");
+        }
+        catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    private async void WriteConsole_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_img.LooksValid) { ShowInfo("Das Abbild sieht nicht wie ein DC-192-Speicher aus (Kopf fehlt).", InfoBarSeverity.Error); return; }
+        if (!await EnsureBridgeAsync()) return;
+        if (!await ConfirmAsync("An Pult senden",
+                "Das überschreibt den GESAMTEN Speicher des Pults (alle Szenen, Chases und Einstellungen) mit dem Stand in dieser App.\n\n" +
+                "Vorbereitung am Pult:\n1. Schalter auf DMX, Pult ausschalten.\n" +
+                "2. FIXTURE 2 + FIXTURE 3 + SCENE 2 gedrückt halten und einschalten – „rEAd“ blinkt.\n\nDann hier auf „Senden“ klicken.",
+                "Senden")) return;
+        var b = _bridge!;
+        var data = (byte[])_img.Data.Clone();
+        bool ok = await RunWithProgressAsync("An Pult senden",
+            "Das Pult zeigt „reCe“, solange Daten ankommen. Die Übertragung dauert etwa eine Minute.",
+            (p, ct) => Transfer.SendToConsoleAsync(b, data, p, ct));
+        if (ok) ShowInfo("Fertig. Das Pult sollte „101“ zeigen. Danach aus- und wieder einschalten.", InfoBarSeverity.Success, "Gesendet");
+    }
+
+    // ===================== chases =====================
+    private void RefreshChases()
+    {
+        ChaseList.Children.Clear();
+        for (int c = 0; c < Dc192Image.Chases; c++)
+        {
+            var steps = _img.ChaseSteps(c);
+            string txt = steps.Count == 0 ? "leer" : $"{steps.Count} Schritt(e): " + string.Join(", ", steps.Select(s => $"#{s}"));
+            ChaseList.Children.Add(new TextBlock { Text = $"Chase {c + 1}: {txt}", FontFamily = new FontFamily("Consolas") });
+        }
+    }
+
+    // ===================== connection =====================
+    private void ConnMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        bool usb = ConnMode.SelectedIndex == 0;
+        SerialPanel.Visibility = usb ? Visibility.Visible : Visibility.Collapsed;
+        HostBox.Visibility = usb ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void PortRefresh_Click(object? sender, RoutedEventArgs? e)
+    {
+        PortBox.Items.Clear();
+        foreach (var p in SerialBridge.Ports()) PortBox.Items.Add(p);
+        if (PortBox.Items.Contains(_settings.Port)) PortBox.SelectedItem = _settings.Port;
+        else if (PortBox.Items.Count > 0) PortBox.SelectedIndex = 0;
+    }
+
+    private async Task AutoConnectAsync()
+    {
+        if (_settings.Mode == 0 && string.IsNullOrEmpty(_settings.Port)) return;
+        await TryConnectAsync(true);
+    }
+
+    private async Task<bool> TryConnectAsync(bool quiet)
+    {
+        _bridge?.Dispose();
+        _bridge = null;
+        IBridge? b = null;
+        try
+        {
+            if (ConnMode.SelectedIndex == 0)
+            {
+                if (PortBox.SelectedItem is not string port) throw new InvalidOperationException("Kein COM-Port gewählt.");
+                b = new SerialBridge(port);
+                await Task.Delay(300);
+                _settings.Port = port;
+            }
+            else
+            {
+                b = new HttpBridge(HostBox.Text.Trim());
+                _settings.Host = HostBox.Text.Trim();
+            }
+            var st = await b.GetStatusAsync();
+            _bridge = b;
+            _settings.Mode = ConnMode.SelectedIndex;
+            _settings.Save();
+            ConnStatus.Text = $"Verbunden: {b.Description}\nFirmware {st.Firmware} · WLAN: {st.Wifi} {st.Ssid} {st.Ip}";
+            UpdateSceneButtons();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            b?.Dispose();
+            ConnStatus.Text = "Nicht verbunden: " + ex.Message;
+            if (!quiet) ShowInfo(ex.Message, InfoBarSeverity.Error, "Verbindung fehlgeschlagen");
+            UpdateSceneButtons();
+            return false;
+        }
+    }
+
+    private async void Connect_Click(object sender, RoutedEventArgs e) => await TryConnectAsync(false);
+
+    private void Disconnect_Click(object sender, RoutedEventArgs e)
+    {
+        _bridge?.Dispose();
+        _bridge = null;
+        ConnStatus.Text = "Getrennt.";
+        UpdateSceneButtons();
+    }
+
+    private async void Wifi_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await EnsureBridgeAsync()) return;
+        try
+        {
+            await _bridge!.SetWifiAsync(SsidBox.Text.Trim(), WifiPassBox.Password);
+            WifiPassBox.Password = "";
+            await Task.Delay(1500);
+            if (_bridge is SerialBridge)
+            {
+                var st = await _bridge.GetStatusAsync();
+                ConnStatus.Text = $"Verbunden: {_bridge.Description}\nFirmware {st.Firmware} · WLAN: {st.Wifi} {st.Ssid} {st.Ip}";
+            }
+            ShowInfo("WLAN-Daten an die Bridge übertragen.", InfoBarSeverity.Success);
+        }
+        catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error, "WLAN"); }
+    }
+
+    // ===================== live control (MIDI) =====================
+    private void BuildControlPage()
+    {
+        for (int i = 0; i < 30; i++) BankGrid.Children.Add(MakeNoteButton($"{i + 1}", Dc192Midi.Bank(i)));
+        for (int i = 0; i < 8; i++) SceneGrid.Children.Add(MakeNoteButton($"{i + 1}", Dc192Midi.Scene(i)));
+        for (int i = 0; i < 12; i++) ChaseGrid.Children.Add(MakeNoteButton($"{i + 1}", Dc192Midi.Chase(i)));
+    }
+
+    private Button MakeNoteButton(string text, int note)
+    {
+        var b = new Button { Content = text, Tag = note, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, Margin = new Thickness(2) };
+        b.Click += async (_, _) => await SendNoteAsync(note);
+        return b;
+    }
+
+    private async void Special_Click(object sender, RoutedEventArgs e) => await SendNoteAsync(int.Parse((string)((Button)sender).Tag));
+
+    private async Task SendNoteAsync(int note)
+    {
+        int ch = Math.Clamp((int)MidiChannelBox.Value, 1, 16) - 1;
+        if (_settings.MidiChannel != ch + 1) { _settings.MidiChannel = ch + 1; _settings.Save(); }
+        try
+        {
+            if (MidiOutBox.SelectedItem as string == BridgeMidiName)
+            {
+                if (!await EnsureBridgeAsync()) return;
+                await _bridge!.SendMidiAsync(Dc192Midi.NoteOn(ch, note).Concat(Dc192Midi.NoteOff(ch, note)).ToArray());
+            }
+            else
+            {
+                _midi.Send(Dc192Midi.NoteOn(ch, note));
+                await Task.Delay(60);
+                _midi.Send(Dc192Midi.NoteOff(ch, note));
+            }
+            Log($"→ {Dc192Midi.Describe(note)} (Note {note}, Kanal {ch + 1})");
+        }
+        catch (Exception ex) { Log("Fehler: " + ex.Message); }
+    }
+
+    private void Log(string s)
+    {
+        MidiLog.Items.Insert(0, $"{DateTime.Now:HH:mm:ss}  {s}");
+        while (MidiLog.Items.Count > 200) MidiLog.Items.RemoveAt(MidiLog.Items.Count - 1);
+    }
+
+    private async void MidiRefresh_Click(object sender, RoutedEventArgs e) => await MidiRefreshAsync();
+
+    private async Task MidiRefreshAsync()
+    {
+        try
+        {
+            _midiOuts = await WinMidi.OutputsAsync();
+            _midiIns = await WinMidi.InputsAsync();
+        }
+        catch { }
+        MidiOutBox.Items.Clear();
+        MidiOutBox.Items.Add(BridgeMidiName);
+        foreach (var o in _midiOuts) MidiOutBox.Items.Add(o.Name);
+        MidiOutBox.SelectedItem = MidiOutBox.Items.Contains(_settings.MidiOut) ? _settings.MidiOut : BridgeMidiName;
+        MidiInBox.Items.Clear();
+        MidiInBox.Items.Add("(aus)");
+        foreach (var i in _midiIns) MidiInBox.Items.Add(i.Name);
+        var usb = _midiIns.FirstOrDefault(i => i.Name.Contains("USB MIDI") && !i.Name.Contains("MIDIOUT"));
+        MidiInBox.SelectedItem = usb?.Name ?? "(aus)";
+    }
+
+    private async void MidiOutBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (MidiOutBox.SelectedItem is not string name) return;
+        _settings.MidiOut = name;
+        _settings.Save();
+        if (name == BridgeMidiName) return;
+        var o = _midiOuts.FirstOrDefault(x => x.Name == name);
+        if (o == null) return;
+        try { await _midi.OpenOutAsync(o.Id); Log($"MIDI-Ausgang: {name}"); }
+        catch (Exception ex) { Log("Fehler: " + ex.Message); }
+    }
+
+    private async void MidiInBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (MidiInBox.SelectedItem is not string name) return;
+        var i = _midiIns.FirstOrDefault(x => x.Name == name);
+        if (i == null) return;
+        try
+        {
+            await _midi.OpenInAsync(i.Id);
+            _midi.MessageReceived -= OnMidiIn;
+            _midi.MessageReceived += OnMidiIn;
+            Log($"MIDI-Eingang: {name}");
+        }
+        catch (Exception ex) { Log("Fehler: " + ex.Message); }
+    }
+
+    private void OnMidiIn(byte[] m)
+    {
+        string text = m.Length >= 3 && (m[0] & 0xF0) == 0x90 && m[2] > 0
+            ? $"← Pult: {Dc192Midi.Describe(m[1])} gedrückt (Kanal {(m[0] & 15) + 1})"
+            : m.Length >= 3 && ((m[0] & 0xF0) == 0x80 || (m[0] & 0xF0) == 0x90) ? ""
+            : "← " + Convert.ToHexString(m);
+        if (text.Length > 0) DispatcherQueue.TryEnqueue(() => Log(text));
+    }
+
+    // ===================== navigation =====================
+    private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        var tag = (args.SelectedItem as NavigationViewItem)?.Tag as string;
+        ScenesPage.Visibility = tag == "scenes" ? Visibility.Visible : Visibility.Collapsed;
+        ControlPage.Visibility = tag == "control" ? Visibility.Visible : Visibility.Collapsed;
+        ChasesPage.Visibility = tag == "chases" ? Visibility.Visible : Visibility.Collapsed;
+        ConnectionPage.Visibility = tag == "connection" ? Visibility.Visible : Visibility.Collapsed;
+        HelpPage.Visibility = tag == "help" ? Visibility.Visible : Visibility.Collapsed;
+    }
+}

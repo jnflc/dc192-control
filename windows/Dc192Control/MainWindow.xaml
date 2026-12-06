@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Dc192Control.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="DC-192 Control">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="36" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid x:Name="TitleBar" Grid.Row="0" Padding="14,0,0,0">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Image Source="ms-appx:///Assets/icon1024.png" Width="18" Height="18" />
+                <TextBlock Text="DC-192 Control" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                <TextBlock x:Name="TitleState" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.6" VerticalAlignment="Center" />
+            </StackPanel>
+        </Grid>
+
+        <NavigationView x:Name="Nav" Grid.Row="1" IsBackButtonVisible="Collapsed" IsSettingsVisible="False"
+                        PaneDisplayMode="Left" OpenPaneLength="220" SelectionChanged="Nav_SelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="Szenen" Tag="scenes" IsSelected="True">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9E9;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Live-Steuerung" Tag="control">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D6;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Chases" Tag="chases">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B1;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Verbindung" Tag="connection">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE703;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem Content="Hilfe" Tag="help">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE897;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.FooterMenuItems>
+
+            <Grid>
+                <!-- ================= SCENES ================= -->
+                <Grid x:Name="ScenesPage" Padding="24,12,24,16" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid>
+                        <TextBlock Text="Szenen" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
+                        <CommandBar HorizontalAlignment="Right" DefaultLabelPosition="Right" Background="Transparent">
+                            <AppBarButton Icon="OpenFile" Label="Öffnen" Click="Open_Click" />
+                            <AppBarButton Icon="Save" Label="Speichern" Click="Save_Click" />
+                            <AppBarSeparator />
+                            <AppBarButton Label="Vom Pult lesen" Click="ReadConsole_Click">
+                                <AppBarButton.Icon><FontIcon Glyph="&#xE896;" /></AppBarButton.Icon>
+                            </AppBarButton>
+                            <AppBarButton Label="An Pult senden" Click="WriteConsole_Click">
+                                <AppBarButton.Icon><FontIcon Glyph="&#xE898;" /></AppBarButton.Icon>
+                            </AppBarButton>
+                        </CommandBar>
+                    </Grid>
+
+                    <InfoBar x:Name="Info" Grid.Row="1" IsOpen="False" IsClosable="True" />
+
+                    <Grid Grid.Row="2" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="BankBox" Header="Bank" Width="120" SelectionChanged="BankBox_SelectionChanged" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Bottom">
+                            <TextBlock Text="Szene" Margin="0,0,0,8" />
+                            <StackPanel x:Name="SceneButtons" Orientation="Horizontal" Spacing="6" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
+                            <Button Content="Kopieren" Click="Copy_Click" />
+                            <Button x:Name="PasteButton" Content="Einfügen" Click="Paste_Click" IsEnabled="False" />
+                            <Button Content="Alle auf 0" Click="Zero_Click" />
+                        </StackPanel>
+                    </Grid>
+
+                    <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
+                        <VariableSizedWrapGrid x:Name="FixturePanel" Orientation="Horizontal" ItemWidth="540" ItemHeight="312" Margin="0,0,0,12" />
+                    </ScrollViewer>
+                </Grid>
+
+                <!-- ================= LIVE CONTROL ================= -->
+                <ScrollViewer x:Name="ControlPage" Visibility="Collapsed">
+                    <StackPanel Padding="24,12,24,24" Spacing="16">
+                        <TextBlock Text="Live-Steuerung (MIDI)" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock TextWrapping="Wrap" Opacity="0.8"
+                                   Text="Das Pult nimmt MIDI-Befehle am DIN-Eingang MIDI IN an, wenn der Schalter auf DMX steht. Wähle als Ausgang ein MIDI-Interface, das mit MIDI IN des Pults verbunden ist, oder die Bridge (DIN-Buchse am ESP32, GPIO17)." />
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <ComboBox x:Name="MidiOutBox" Header="MIDI-Ausgang" Width="300" SelectionChanged="MidiOutBox_SelectionChanged" />
+                            <NumberBox x:Name="MidiChannelBox" Header="Kanal" Minimum="1" Maximum="16" Value="1" SpinButtonPlacementMode="Compact" Width="110" />
+                            <Button Content="Aktualisieren" VerticalAlignment="Bottom" Click="MidiRefresh_Click" />
+                        </StackPanel>
+
+                        <TextBlock Text="Bänke" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <VariableSizedWrapGrid x:Name="BankGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="44" MaximumRowsOrColumns="10" />
+                        <TextBlock Text="Szenen" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <VariableSizedWrapGrid x:Name="SceneGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="56" MaximumRowsOrColumns="8" />
+                        <TextBlock Text="Chases" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <VariableSizedWrapGrid x:Name="ChaseGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="44" MaximumRowsOrColumns="12" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="Audio" Width="110" Click="Special_Click" Tag="50" />
+                            <Button Content="Auto" Width="110" Click="Special_Click" Tag="51" />
+                            <Button Content="Blackout" Width="110" Click="Special_Click" Tag="52" Style="{StaticResource AccentButtonStyle}" />
+                        </StackPanel>
+
+                        <TextBlock Text="MIDI-Monitor" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0" />
+                        <TextBlock TextWrapping="Wrap" Opacity="0.8"
+                                   Text="Steht der Schalter auf MIDI, meldet das Pult über die hintere USB-Buchse („USB MIDI“) jeden Tastendruck. So lassen sich z. B. Tastenbelegungen prüfen." />
+                        <ComboBox x:Name="MidiInBox" Header="MIDI-Eingang" Width="300" SelectionChanged="MidiInBox_SelectionChanged" />
+                        <ListView x:Name="MidiLog" Height="200" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="6" />
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ================= CHASES ================= -->
+                <ScrollViewer x:Name="ChasesPage" Visibility="Collapsed">
+                    <StackPanel Padding="24,12,24,24" Spacing="12">
+                        <TextBlock Text="Chases" Style="{StaticResource TitleTextBlockStyle}" />
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Warning" Title="Experimentell"
+                                 Message="Das Chase-Format ist noch nicht vollständig entschlüsselt. Die Anzeige ist eine Interpretation des Speichers (Schrittzahl + Szenen-Indizes) und wird beim Senden unverändert übernommen." />
+                        <StackPanel x:Name="ChaseList" Spacing="6" />
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ================= CONNECTION ================= -->
+                <ScrollViewer x:Name="ConnectionPage" Visibility="Collapsed">
+                    <StackPanel Padding="24,12,24,24" Spacing="16" MaxWidth="760" HorizontalAlignment="Left">
+                        <TextBlock Text="Verbindung zur Bridge" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock TextWrapping="Wrap" Opacity="0.8"
+                                   Text="Die ESP32-S3-Bridge steckt in der vorderen „USB PORT“-Buchse des Pults (die in Wahrheit eine RS-485-Schnittstelle ist). Die App spricht mit der Bridge per USB-Kabel (UART-Anschluss) oder per WLAN." />
+                        <RadioButtons x:Name="ConnMode" Header="Verbindungsart" SelectedIndex="0" SelectionChanged="ConnMode_SelectionChanged">
+                            <x:String>USB (serieller Anschluss)</x:String>
+                            <x:String>WLAN</x:String>
+                        </RadioButtons>
+                        <StackPanel x:Name="SerialPanel" Orientation="Horizontal" Spacing="8">
+                            <ComboBox x:Name="PortBox" Header="COM-Port" Width="160" />
+                            <Button Content="Suchen" VerticalAlignment="Bottom" Click="PortRefresh_Click" />
+                        </StackPanel>
+                        <TextBox x:Name="HostBox" Header="Adresse der Bridge" Text="dc192.local" Width="300" HorizontalAlignment="Left" Visibility="Collapsed" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ConnectButton" Content="Verbinden" Style="{StaticResource AccentButtonStyle}" Click="Connect_Click" />
+                            <Button Content="Trennen" Click="Disconnect_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="ConnStatus" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontFamily="Consolas" />
+
+                        <TextBlock Text="WLAN der Bridge einrichten" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
+                        <TextBlock TextWrapping="Wrap" Opacity="0.8"
+                                   Text="Ohne eingerichtetes WLAN öffnet die Bridge ein eigenes Netz „DC192-Bridge“ (Passwort dc192bridge, Adresse 192.168.4.1). Hier kannst du sie in dein Heimnetz bringen; danach ist sie als dc192.local erreichbar (auch für die iPad-App)." />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBox x:Name="SsidBox" Header="WLAN-Name (SSID)" Width="220" />
+                            <PasswordBox x:Name="WifiPassBox" Header="WLAN-Passwort" Width="220" />
+                            <Button Content="Übernehmen" VerticalAlignment="Bottom" Click="Wifi_Click" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ================= HELP ================= -->
+                <ScrollViewer x:Name="HelpPage" Visibility="Collapsed">
+                    <StackPanel Padding="24,12,24,24" Spacing="12" MaxWidth="820" HorizontalAlignment="Left">
+                        <TextBlock Text="Hilfe" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock x:Name="HelpText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </NavigationView>
+    </Grid>
+</Window>
