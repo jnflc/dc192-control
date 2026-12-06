@@ -37,6 +37,7 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSBluetoothAlwaysUsageDescription: Die App verbindet sich per Bluetooth mit der DC-192-Bridge (ESP32) im Pult.
         NSLocalNetworkUsageDescription: Die App verbindet sich im lokalen Netz mit der DC-192-Bridge (ESP32).
         NSBonjourServices: [_dc192._tcp, _http._tcp]
         NSAppTransportSecurity:

@@ -23,7 +23,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .scenes: return "slider.vertical.3"
         case .control: return "pianokeys"
         case .chases: return "repeat"
-        case .connection: return "wifi"
+        case .connection: return "antenna.radiowaves.left.and.right"
         case .help: return "questionmark.circle"
         }
     }
@@ -54,7 +54,7 @@ struct ContentView: View {
         .alert("DC-192", isPresented: Binding(get: { state.message != nil }, set: { if !$0 { state.message = nil } })) {
             Button("OK", role: .cancel) { state.message = nil }
         } message: { Text(state.message ?? "") }
-        .task { await state.refreshStatus() }
+        .task { await state.autoConnect() }
     }
 }
 
@@ -511,51 +511,267 @@ struct ChaseEditorView: View {
 struct ConnectionView: View {
     @EnvironmentObject var state: AppState
     @StateObject private var browser = BridgeBrowser()
-    @State private var ssid = ""
-    @State private var password = ""
 
     var body: some View {
         Form {
             Section {
-                TextField("Adresse", text: $state.host)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                Button("Verbindung prüfen") { Task { await state.refreshStatus() } }
+                Picker("Verbindungsart", selection: $state.mode) {
+                    ForEach(ConnMode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("Die Bridge (ESP32-C3 oder ESP32-S3) steckt in der vorderen „USB PORT“-Buchse des Pults. Die App erreicht sie per Bluetooth oder per WLAN – was davon aktiv ist, stellst du unten in den Bridge-Einstellungen ein.")
+            }
+            if state.mode == .ble {
+                BleSection(ble: state.ble)
+            } else {
+                Section {
+                    TextField("Adresse", text: $state.host)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    Button("Verbindung prüfen") { Task { await state.refreshStatus() } }
+                } header: { Text("WLAN") } footer: {
+                    Text("Im Heimnetz heißt die Bridge dc192.local. Ohne Heimnetz öffnet sie das Netz „DC192-Bridge“ (Passwort dc192bridge) – dann Adresse 192.168.4.1 verwenden.")
+                }
+                if !browser.found.isEmpty {
+                    Section("Gefunden (Bonjour)") {
+                        ForEach(browser.found, id: \.self) { h in
+                            Button(h) { state.host = h; Task { await state.refreshStatus() } }
+                        }
+                    }
+                }
+            }
+            Section("Status") {
                 if let s = state.status {
-                    LabeledContent("Firmware", value: s.fw)
-                    LabeledContent("WLAN", value: "\(s.wifi) \(s.ssid) \(s.ip)")
+                    LabeledContent("Firmware", value: s.fw + (s.board.map { " · \($0)" } ?? ""))
+                    LabeledContent("WLAN", value: s.wifiText)
+                    if let b = s.ble { LabeledContent("Bluetooth", value: b == "off" ? "aus" : "an (\(s.ble_name ?? ""))") }
                     LabeledContent("Abbild in der Bridge", value: s.image_valid ? "vorhanden" : "–")
                 } else if let e = state.statusError {
-                    Text("Nicht erreichbar: \(e)").foregroundStyle(.red)
-                }
-            } header: { Text("Bridge") } footer: {
-                Text("Die ESP32-S3-Bridge steckt in der vorderen „USB PORT“-Buchse des Pults. Im Heimnetz heißt sie dc192.local. Ohne eingerichtetes WLAN öffnet sie das Netz „DC192-Bridge“ (Passwort dc192bridge) – dann Adresse 192.168.4.1 verwenden.")
-            }
-            if !browser.found.isEmpty {
-                Section("Gefunden (Bonjour)") {
-                    ForEach(browser.found, id: \.self) { h in
-                        Button(h) { state.host = h; Task { await state.refreshStatus() } }
-                    }
+                    Text(e).foregroundStyle(.red)
+                } else {
+                    Text("Nicht verbunden").foregroundStyle(.secondary)
                 }
             }
             Section {
-                TextField("WLAN-Name (SSID)", text: $ssid).textInputAutocapitalization(.never).autocorrectionDisabled()
-                SecureField("WLAN-Passwort", text: $password)
-                Button("An Bridge übertragen") {
-                    let b = state.bridge, s = ssid, p = password
-                    password = ""
-                    Task {
-                        try? await b.setWifi(ssid: s, password: p)
-                        state.message = "WLAN-Daten übertragen. Die Bridge startet neu und ist danach als dc192.local im Netz „\(s)“ erreichbar."
-                    }
-                }
-                .disabled(ssid.isEmpty)
-            } header: { Text("WLAN der Bridge einrichten") }
+                NavigationLink("Bridge-Einstellungen") { BridgeSettingsView() }
+                    .disabled(state.status == nil)
+            } footer: {
+                Text("WLAN, Bluetooth, Namen, Passwörter, Sendepause, Baudrate und MIDI-Ausgang der Bridge.")
+            }
         }
         .navigationTitle("Verbindung")
-        .onAppear { browser.start() }
-        .onDisappear { browser.stop() }
+        .onAppear { if state.mode == .wifi { browser.start() } }
+        .onDisappear { browser.stop(); state.ble.stopScan() }
+        .onChange(of: state.mode) { m in
+            if m == .wifi { state.ble.stopScan(); browser.start() } else { browser.stop() }
+            Task { await state.autoConnect() }
+        }
+    }
+}
+
+private struct BleSection: View {
+    @EnvironmentObject var state: AppState
+    @ObservedObject var ble: BleBridge
+    @State private var connecting: UUID?
+
+    var body: some View {
+        Section {
+            if ble.connected {
+                LabeledContent("Verbunden mit", value: ble.connectedName)
+                Button("Trennen", role: .destructive) { ble.disconnect(); state.status = nil }
+            }
+            Button(ble.scanning ? "Suche läuft …" : "Nach Bridges suchen") { ble.startScan() }
+                .disabled(ble.scanning)
+            ForEach(ble.found) { d in
+                Button {
+                    connecting = d.id
+                    ble.stopScan()
+                    Task { await state.connectBle(d.id); connecting = nil }
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(d.name)
+                            Text("\(d.rssi) dBm").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if connecting == d.id { ProgressView() }
+                        else if ble.connected && state.bleDevice == d.id.uuidString { Image(systemName: "checkmark") }
+                    }
+                }
+                .disabled(connecting != nil)
+            }
+            if let p = ble.problem { Text(p).foregroundStyle(.red) }
+        } header: { Text("Bluetooth") } footer: {
+            Text("Die Bridge muss im Pult stecken (sie wird darüber mit Strom versorgt). Die App verbindet sich beim Start automatisch wieder mit der zuletzt gewählten Bridge.")
+        }
+        .onAppear { if !ble.connected { ble.startScan() } }
+    }
+}
+
+struct BridgeSettingsView: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var cfg: BridgeConfig?
+    @State private var loadError: String?
+    @State private var busy = false
+    @State private var pendingChanges: [(String, String)] = []
+    @State private var confirmText = ""
+    @State private var showConfirm = false
+
+    @State private var bleOn = true
+    @State private var bleName = ""
+    @State private var wifiOn = true
+    @State private var ssid = ""
+    @State private var pass = ""
+    @State private var apOn = true
+    @State private var apSsid = ""
+    @State private var apPass = ""
+    @State private var apOpen = false
+    @State private var host = ""
+    @State private var txGap = 50
+    @State private var baud = 37500
+    @State private var midiPin = 7
+
+    var body: some View {
+        Form {
+            if let c = cfg {
+                Section {
+                    Toggle("Bluetooth", isOn: $bleOn)
+                    TextField("Bluetooth-Name", text: $bleName).autocorrectionDisabled()
+                } header: { Text("Bluetooth") } footer: { Text("App-Verbindung und BLE-MIDI. Board: \(c.board)") }
+
+                Section {
+                    Toggle("WLAN", isOn: $wifiOn)
+                    TextField("Heimnetz (SSID, leer = keins)", text: $ssid)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField(c.pass_set ? "Passwort (gespeichert – leer = unverändert)" : "Passwort", text: $pass)
+                    Toggle("Eigenes Netz, wenn Heimnetz fehlt", isOn: $apOn)
+                    TextField("Name des eigenen Netzes", text: $apSsid)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Toggle("Eigenes Netz ohne Passwort", isOn: $apOpen)
+                    if !apOpen {
+                        SecureField(c.ap_pass_set ? "Passwort eigenes Netz (gespeichert – leer = unverändert)" : "Passwort eigenes Netz (8–63 Zeichen)", text: $apPass)
+                    }
+                    TextField("Hostname", text: $host)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                } header: { Text("WLAN") } footer: { Text("Im Heimnetz erreichbar als \(host).local.") }
+
+                Section {
+                    Stepper("Sendepause: \(txGap) ms", value: $txGap, in: 0...1000, step: 5)
+                    LabeledContent("Baudrate zum Pult") {
+                        TextField("37500", value: $baud, format: .number.grouping(.never))
+                            .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                    }
+                    Stepper("MIDI-Ausgang: GPIO \(midiPin)", value: $midiPin, in: 0...48)
+                } header: { Text("Pult und MIDI") } footer: { Text("Standard: 50 ms, 37500 Baud, GPIO \(c.midi_pin_default).") }
+
+                Section {
+                    Button("Speichern und Bridge neu starten") { prepareSave(c) }
+                        .disabled(busy)
+                    Button("Nur neu starten") { Task { await restart() } }
+                        .disabled(busy)
+                } footer: {
+                    Text("WLAN und Bluetooth können nicht beide aus sein. Notfall: BOOT-Taste der Bridge in den ersten 10 Sekunden nach dem Einstecken 1 Sekunde halten – dann sind WLAN (mit eigenem Netz) und Bluetooth wieder an.")
+                }
+            } else if let e = loadError {
+                Section {
+                    Text(e).foregroundStyle(.red)
+                    Button("Erneut laden") { Task { await load() } }
+                }
+            } else {
+                ProgressView("Lade Einstellungen …")
+            }
+        }
+        .navigationTitle("Bridge-Einstellungen")
+        .overlay { if busy { ProgressView().controlSize(.large) } }
+        .task { await load() }
+        .alert("Bridge-Einstellungen", isPresented: $showConfirm) {
+            Button("Speichern") { Task { await save() } }
+            Button("Abbrechen", role: .cancel) { }
+        } message: { Text(confirmText) }
+    }
+
+    private func load() async {
+        loadError = nil
+        do {
+            let c = try await state.bridge.getConfig()
+            bleOn = c.ble != 0; bleName = c.ble_name
+            wifiOn = c.wifi != 0; ssid = c.ssid; pass = ""
+            apOn = c.ap != 0; apSsid = c.ap_ssid; apPass = ""; apOpen = !c.ap_pass_set
+            host = c.host; txGap = c.tx_gap; baud = c.baud; midiPin = c.midi_pin
+            cfg = c
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+
+    private func prepareSave(_ c: BridgeConfig) {
+        guard bleOn || wifiOn else { state.message = "WLAN und Bluetooth können nicht beide aus sein."; return }
+        var ch: [(String, String)] = []
+        // Switch a radio on before the other one off.
+        if bleOn && c.ble == 0 { ch.append(("ble", "1")) }
+        if wifiOn && c.wifi == 0 { ch.append(("wifi", "1")) }
+        if !bleOn && c.ble != 0 { ch.append(("ble", "0")) }
+        if !wifiOn && c.wifi != 0 { ch.append(("wifi", "0")) }
+        func str(_ k: String, _ new: String, _ old: String) { let n = new.trimmingCharacters(in: .whitespaces); if n != old { ch.append((k, n)) } }
+        str("ble_name", bleName, c.ble_name)
+        str("ssid", ssid, c.ssid)
+        if !pass.isEmpty { ch.append(("pass", pass)) }
+        else if ssid.trimmingCharacters(in: .whitespaces).isEmpty && c.pass_set { ch.append(("pass", "")) }
+        if apOn != (c.ap != 0) { ch.append(("ap", apOn ? "1" : "0")) }
+        str("ap_ssid", apSsid, c.ap_ssid)
+        if apOpen { if c.ap_pass_set { ch.append(("ap_pass", "")) } }
+        else if !apPass.isEmpty { ch.append(("ap_pass", apPass)) }
+        else if !c.ap_pass_set { state.message = "Bitte ein Passwort für das eigene Netz eingeben (8–63 Zeichen) oder „ohne Passwort“ wählen."; return }
+        str("host", host, c.host)
+        if txGap != c.tx_gap { ch.append(("tx_gap", String(txGap))) }
+        if baud != c.baud { ch.append(("baud", String(baud))) }
+        if midiPin != c.midi_pin { ch.append(("midi_pin", String(midiPin))) }
+
+        if ch.isEmpty { state.message = "Nichts geändert."; return }
+        let list = ch.map { "• " + $0.0 + ($0.0.contains("pass") ? ($0.1.isEmpty ? " (gelöscht)" : " (neu)") : " = " + $0.1) }.joined(separator: "\n")
+        var warn = ""
+        if state.mode == .ble && !bleOn { warn = "\n\n⚠ Du schaltest Bluetooth aus – die App ist gerade per Bluetooth verbunden. Danach erreichst du die Bridge nur noch per WLAN." }
+        if state.mode == .wifi && !wifiOn { warn = "\n\n⚠ Du schaltest WLAN aus – die App ist gerade per WLAN verbunden. Danach erreichst du die Bridge nur noch per Bluetooth." }
+        pendingChanges = ch
+        confirmText = "Diese Einstellungen werden gespeichert, danach startet die Bridge neu:\n\n" + list + warn
+        showConfirm = true
+    }
+
+    private func save() async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await state.bridge.setConfig(pendingChanges)
+        } catch {
+            state.message = "Die Bridge hat Einstellungen abgelehnt:\n" + error.localizedDescription
+            await load()
+            return
+        }
+        await restartAndReconnect()
+    }
+
+    private func restart() async {
+        busy = true
+        defer { busy = false }
+        await restartAndReconnect()
+    }
+
+    private func restartAndReconnect() async {
+        do { try await state.bridge.restart() }
+        catch { state.message = error.localizedDescription; return }
+        state.status = nil
+        try? await Task.sleep(nanoseconds: state.mode == .ble ? 4_000_000_000 : 8_000_000_000)
+        await state.autoConnect()
+        if state.status != nil {
+            state.message = "Gespeichert, Bridge neu gestartet und wieder verbunden."
+            await load()
+        } else {
+            state.message = "Die Bridge ist neu gestartet. Automatisch wiederverbinden hat nicht geklappt – bitte auf der Seite „Verbindung“ neu verbinden."
+            dismiss()
+        }
     }
 }
 
@@ -571,7 +787,7 @@ struct HelpView: View {
 
     private var helpText: String {
         """
-        Die vordere „USB PORT“-Buchse des Botex DC-192 ist eine RS-485-Datenleitung. Über sie gibt das Pult seinen kompletten Speicher (64 KB: 240 Szenen, 12 Chases, Einstellungen) aus und nimmt ihn wieder an. Die ESP32-S3-Bridge steckt dort und reicht die Daten per WLAN an diese App weiter.
+        Die vordere „USB PORT“-Buchse des Botex DC-192 ist eine RS-485-Datenleitung. Über sie gibt das Pult seinen kompletten Speicher (64 KB: 240 Szenen, 12 Chases, Einstellungen) aus und nimmt ihn wieder an. Die Bridge (ESP32-C3 oder ESP32-S3) steckt dort und reicht die Daten per Bluetooth oder WLAN an diese App weiter.
 
         PULT LESEN
         1. Schalter auf DMX, Pult aus.

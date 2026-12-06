@@ -1,83 +1,139 @@
-# Bridge-Hardware (ESP32-S3)
+# Bridge-Hardware
 
-Verwendet wird ein ESP32-S3-DevKit **N16R8** (16 MB Flash, 8 MB PSRAM) mit zwei USB-C-Buchsen:
-
-| ESP-Buchse | geht an | Zweck |
-|---|---|---|
-| **USB** (nativ, GPIO19/20) | vordere „USB PORT“-Buchse des Pults (USB-C-Stecker → USB-A-Adapter/Kabel) | RS-485-Datenleitung (D+ = A, D− = B) |
-| **UART/COM** (CH343) | PC | Stromversorgung, Flashen, Verbindung zur Windows-App (921 600 Baud) |
-
-Die Firmware schaltet die USB-Funktion der GPIO19/20 ab und verwendet die beiden Pins als UART1:
+Die Bridge ist ein ESP32-Board, dessen **native USB-Buchse** direkt in die vordere „USB PORT“-Buchse des Pults gesteckt wird (USB-C-Stecker → USB-A, Kabel oder Adapter). Diese Buchse ist RS-485, kein USB. Die Firmware schaltet die USB-Funktion ab und nutzt die beiden Datenleitungen als UART1:
 
 - Empfang auf D+.
 - Beim Senden wird D+ direkt und D− invertiert getrieben (Pseudo-Differenz).
 - Außerhalb des Sendens sind beide Pins hochohmig.
 
-Getestet: Lesen und Schreiben des kompletten Pult-Speichers funktioniert so ohne weitere Bauteile.
+Strom bekommt die Bridge über dieselbe Buchse vom Pult. Getestet: Lesen und Schreiben des kompletten Pult-Speichers funktioniert ohne weitere Bauteile.
+
+Zwei Varianten, gleiche Firmware-Quelle (`firmware/src/board.h`):
+
+| | **ESP32-C3** (z. B. „SuperMini“) – empfohlen | **ESP32-S3** DevKit N16R8 |
+|---|---|---|
+| Build | `pio run -e c3` | `pio run -e s3` |
+| D− / D+ | GPIO18 / GPIO19 | GPIO19 / GPIO20 |
+| Verbindung zur App | **Bluetooth LE** und/oder **WLAN** | Bluetooth LE, WLAN und USB-Kabel am UART-Anschluss (CH343, 921 600 Baud) |
+| MIDI-Ausgang (Standard) | GPIO7 | GPIO17 |
+| BOOT-Taste | GPIO9 | GPIO0 |
+| Abbild-Puffer | RAM | PSRAM |
+
+Der C3 hat nur eine USB-Buchse. Steckt sie im Pult, gibt es keine Kabelverbindung zum PC – die Apps verbinden sich per Bluetooth oder WLAN.
+
+## Funk und Einstellungen
+
+Alle Einstellungen liegen im Flash der Bridge (NVS) und lassen sich aus beiden Apps ändern (Windows: Seite „Verbindung“ → „Bridge-Einstellungen“; iPad: Verbindung → Bridge-Einstellungen), außerdem über die Weboberfläche und die Befehle `CFG`/`SET`. Änderungen gelten nach einem Neustart der Bridge; die Apps starten sie nach dem Speichern selbst neu und verbinden sich wieder.
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `ble` | 1 | Bluetooth an/aus (App-Verbindung und BLE-MIDI) |
+| `ble_name` | `DC192-Bridge` | Bluetooth-Name (1–29 Zeichen) |
+| `wifi` | 1 | WLAN an/aus |
+| `ssid` / `pass` | leer | Heimnetz. Das Passwort wird nie ausgelesen (`pass_set` zeigt nur, ob eins gespeichert ist) |
+| `ap` | 1 | eigenes Netz öffnen, wenn das Heimnetz nicht erreichbar ist |
+| `ap_ssid` / `ap_pass` | `DC192-Bridge` / `dc192bridge` | eigenes Netz; leeres Passwort = offenes Netz, sonst 8–63 Zeichen |
+| `host` | `dc192` | Hostname, erreichbar als `dc192.local` |
+| `tx_gap` | 50 | Pause zwischen zwei Paketen beim Senden ans Pult (ms, 0–1000) |
+| `baud` | 37500 | Baudrate zum Pult |
+| `midi_pin` | 7 (C3) / 17 (S3) | GPIO des DIN-MIDI-Ausgangs |
+
+Regeln:
+
+- WLAN und Bluetooth können nicht beide aus sein; die Firmware lehnt das ab.
+- Ist WLAN an, aber kein Heimnetz eingetragen, öffnet die Bridge immer ihr eigenes Netz. Ebenso, wenn das Heimnetz nicht erreichbar ist und Bluetooth aus ist – so bleibt sie immer erreichbar.
+- **Notfall-Reset:** BOOT-Taste in den ersten 10 Sekunden nach dem Einstecken 1 Sekunde halten. Dann sind WLAN (mit eigenem Netz) und Bluetooth wieder an; die übrigen Einstellungen bleiben.
+- `FACTORY` setzt alle Einstellungen auf Standard zurück.
 
 ## Hinweise und Verbesserungen
 
 - **Pegel:** Das Pult zieht die Leitungen auf ca. 3,1–3,5 V. Für den ESP (3,3 V) ist das grenzwertig, hat aber im Test funktioniert. Für den Dauerbetrieb je einen **Serienwiderstand von 100–220 Ω** in D+ und D− einsetzen.
-- **VBUS-Rückspeisung:** Ist der ESP über den PC versorgt und das Pult aus, speist der ESP über VBUS das Pult (Display zeigt „A“).
+- **VBUS-Rückspeisung (S3):** Ist der ESP über den PC versorgt und das Pult aus, speist der ESP über VBUS das Pult (Display zeigt „A“).
   - Abhilfe: VBUS-Ader im Kabel zum Pult auftrennen.
-  - Alternative: den ESP *nur* über das Pult versorgen und dann WLAN statt USB zum PC nutzen.
+  - Alternative: den ESP *nur* über das Pult versorgen und dann WLAN oder Bluetooth nutzen.
 - **Robuster:** Ein echter RS-485-Transceiver (z. B. MAX3485 / SP3485 an 3,3 V) zwischen ESP und Buchse:
-  - RO → GPIO20 (RX), DI → GPIO20/TX, DE/RE → ein freier GPIO.
+  - RO → RX-Pin, DI → TX-Pin, DE/RE → ein freier GPIO.
   - Dann in `link.cpp` die Richtungsumschaltung auf den DE-Pin legen.
 
-## Optional: MIDI-Ausgang (DIN) für Live-Steuerung
+## MIDI
 
-GPIO17 = MIDI-TX (31 250 Baud). Beschaltung nach MIDI-Spezifikation für 3,3 V:
+**DIN-Ausgang (optional):** MIDI-TX mit 31 250 Baud am `midi_pin`. Beschaltung nach MIDI-Spezifikation für 3,3 V:
 
 ```
 3V3 ── 33 Ω ── DIN-Pin 4
-GPIO17 ── 10 Ω ── DIN-Pin 5
+GPIO7 (C3) bzw. GPIO17 (S3) ── 10 Ω ── DIN-Pin 5
 GND ── DIN-Pin 2 (Schirm)
 ```
 
-Diese Buchse mit **MIDI IN** des Pults verbinden. In der App als Ausgang „Bridge (DIN-MIDI am ESP32)“ wählen.
+Diese Buchse mit **MIDI IN** des Pults verbinden. In der Windows-App als Ausgang „Bridge (DIN-MIDI am ESP32)“ wählen; die iPad-App nutzt die Bridge, wenn kein anderes MIDI-Ziel gewählt ist.
+
+Beim C3 liegt der MIDI-Ausgang auf UART0. GPIO21 (der übliche TX-Pin) ist absichtlich nicht der Standard, weil der ROM-Bootloader dort beim Start Text ausgibt, der als MIDI-Müll beim Pult ankäme.
+
+**BLE-MIDI:** Die Bridge meldet sich zusätzlich als Standard-Bluetooth-MIDI-Gerät. Was z. B. ein iPad oder eine DAW per BLE-MIDI schickt, geht am DIN-Ausgang raus.
 
 ## Firmware flashen
 
 ```powershell
 cd firmware
-python -m platformio run -t upload
+python -m platformio run -e c3 -t upload
 ```
 
-Alternativ das fertige `dc192-bridge-merged.bin` aus den GitHub-Actions-Artefakten mit esptool an Adresse 0x0 schreiben:
+Fertige Dateien gibt es in den GitHub-Actions-Artefakten bzw. im Release: `dc192-bridge-c3-merged.bin` und `dc192-bridge-s3-merged.bin`, jeweils an Adresse 0x0 schreiben:
 
 ```powershell
-python -m esptool --chip esp32s3 --port COM6 write_flash 0x0 dc192-bridge-merged.bin
+python -m esptool --chip esp32c3 write_flash 0x0 dc192-bridge-c3-merged.bin
 ```
 
-## Serielle Befehle (921 600 Baud, Zeilenende `\n`)
+**ESP32-C3 erneut flashen:** Die Firmware gibt die USB-Pins für das Pult frei, deshalb erscheint der C3 im Betrieb nicht mehr als COM-Port. Zum Flashen BOOT gedrückt halten, das Board an den PC stecken, BOOT loslassen. Dann ist der Bootloader-Port da.
+
+## Befehle (Zeilenende `\n`)
+
+Über Bluetooth (Dienst unten) und beim S3 zusätzlich über den UART-Anschluss mit 921 600 Baud.
 
 | Befehl | Wirkung |
 |---|---|
 | `INFO` | Status als JSON (`# INFO {...}`) |
+| `CFG` | alle Einstellungen als JSON (`# CFG {...}`) |
+| `SET schlüssel wert` | Einstellung speichern (`# OK set …` oder `# ERR set …: Grund`) |
+| `RESTART` / `R` | Neustart nach ca. 0,6 s |
+| `FACTORY` | alle Einstellungen auf Standard, Neustart |
 | `RX` | Empfangszustand zurücksetzen |
 | `GET` | Abbild ausgeben (`# IMG BEGIN`, 512 × `P aaaa <hex>`, `# IMG END`) |
 | `PUT aaaa <256 hex>` | 128 Byte ins Abbild schreiben |
-| `SEND [pause_ms]` | Abbild an das Pult senden (Standardpause 50 ms) |
+| `SEND [pause_ms]` | Abbild an das Pult senden (ohne Angabe: `tx_gap`) |
 | `ABORT` | Senden abbrechen |
-| `WIFI ssid<TAB>passwort` / `WIFIOFF` | WLAN setzen/löschen |
+| `WIFI ssid<TAB>passwort` / `WIFIOFF` | Heimnetz setzen/löschen (alt, wie `SET ssid`/`SET pass`) |
 | `MIDI <hex>` | Bytes am DIN-MIDI-Ausgang senden |
-| `LVL` | Leitungspegel in mV |
+| `LVL` | Leitungspegel in mV (nur S3) |
 | `FEED <text>` | Test: Text so einspeisen, als käme er vom Pult |
 
 Ereignisse: `# EV rx n idx`, `# EV rxend n komplett`, `# EV tx pos gesamt`, `# EV txend pos ok`.
+
+## Bluetooth LE
+
+| | UUID | |
+|---|---|---|
+| Dienst „DC192 Bridge“ | `0d1c0001-8b8e-4f6a-9c2b-3f1d2c192000` | in der Werbung enthalten |
+| RX | `0d1c0002-8b8e-4f6a-9c2b-3f1d2c192000` | Write / Write without response: Befehlstext, Zeilen mit `\n` |
+| TX | `0d1c0003-8b8e-4f6a-9c2b-3f1d2c192000` | Notify: Antwortzeilen, in MTU-große Stücke geteilt |
+| BLE-MIDI | `03b80e5a-ede8-4b33-a751-6ce34ec4c700` / `7772e5db-3868-4112-a1a9-f2669d106bf3` | Standard-BLE-MIDI |
+
+Die Bridge bietet eine MTU bis 517 Byte an. Keine Kopplung nötig.
 
 ## HTTP-API (Port 80, `dc192.local`)
 
 | Methode | Pfad | |
 |---|---|---|
-| GET | `/` | einfache Weboberfläche |
+| GET | `/` | Weboberfläche mit Status und allen Einstellungen |
 | GET | `/api/status` | Status-JSON |
+| GET | `/api/config` | alle Einstellungen (JSON, Passwörter nur als `pass_set`/`ap_pass_set`) |
+| POST | `/api/config` | Formularfelder `schlüssel=wert`; Antwort `{"ok":true\|false,"errors":[…]}` |
+| POST | `/api/restart` | Neustart |
 | GET/PUT | `/api/image` | Abbild (65 536 Byte binär) |
 | POST | `/api/receive` | Empfang zurücksetzen |
-| POST | `/api/send?gap=50` | an das Pult senden |
+| POST | `/api/send[?gap=ms]` | an das Pult senden |
 | POST | `/api/abort` | abbrechen |
 | POST | `/api/midi` | Body = Hex-Bytes |
-| POST | `/api/wifi` | `ssid=…&pass=…` (Formular), danach Neustart |
+| POST | `/api/wifi` | `ssid=…&pass=…` (alt), danach Neustart |
 
-mDNS: `dc192.local`, Dienst `_dc192._tcp`. Ohne WLAN-Konfiguration öffnet die Bridge den Access Point **DC192-Bridge** (Passwort `dc192bridge`, IP 192.168.4.1).
+mDNS: `<host>.local`, Dienst `_dc192._tcp`. Eigenes Netz: **DC192-Bridge**, Passwort `dc192bridge`, IP 192.168.4.1.

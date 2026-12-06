@@ -6,7 +6,7 @@ internal static class HelpContent
 """
 SO FUNKTIONIERT ES
 
-Die vordere „USB PORT“-Buchse des Botex DC-192 ist kein USB, sondern eine RS-485-Datenleitung (37 500 Baud), über die das Pult seinen kompletten Speicher (64 KB: alle 240 Szenen, 12 Chases, Einstellungen) ausgeben und wieder annehmen kann. Die ESP32-S3-Bridge steckt in dieser Buchse und gibt die Daten an diese App weiter – per USB-Kabel oder WLAN.
+Die vordere „USB PORT“-Buchse des Botex DC-192 ist kein USB, sondern eine RS-485-Datenleitung (37 500 Baud), über die das Pult seinen kompletten Speicher (64 KB: alle 240 Szenen, 12 Chases, Einstellungen) ausgeben und wieder annehmen kann. Die Bridge (ESP32-C3 oder ESP32-S3) steckt in dieser Buchse und gibt die Daten an diese App weiter – per Bluetooth, WLAN oder (nur S3) USB-Kabel.
 
 SZENEN BEARBEITEN
 • Arbeitsablauf: „Vom Pult lesen“ → Szenen bearbeiten → „An Pult senden“.
@@ -46,10 +46,13 @@ LIVE-STEUERUNG
 Im DMX-Betrieb hört das Pult auf seiner DIN-Buchse MIDI IN (Kanal einstellbar, Standard 1):
 Noten 0–11 = Chase 1–12, 12–19 = Szene 1–8, 20–49 = Bank 1–30, 50 = Audio, 51 = Auto, 52 = Blackout.
 Die hintere USB-Buchse („USB MIDI“) sendet nur im MIDI-Betrieb (Schalter auf MIDI) – dann meldet das Pult seine Tastendrücke an den Computer, nimmt aber keine Befehle an.
-Als Ausgang eignet sich ein USB-MIDI-Interface an MIDI IN des Pults oder die Bridge selbst (DIN-Buchse an GPIO17, siehe Hardware-Anleitung).
+Als Ausgang eignet sich ein USB-MIDI-Interface an MIDI IN des Pults oder die Bridge selbst (DIN-Buchse an GPIO7 beim C3 bzw. GPIO17 beim S3, einstellbar; siehe Hardware-Anleitung).
 
 BRIDGE
-• USB: Das USB-Kabel am UART-Anschluss des ESP32-S3 (CH343, z. B. COM6).
-• WLAN: Ohne eingerichtetes Netz spannt die Bridge „DC192-Bridge“ auf (Passwort dc192bridge, http://192.168.4.1). Nach dem Einrichten ist sie als http://dc192.local erreichbar; dort gibt es auch eine einfache Weboberfläche zum Sichern.
+• Bluetooth: „Suchen“, Bridge wählen, „Verbinden“. Braucht Bluetooth am PC. Keine Kopplung nötig.
+• WLAN: Ohne Heimnetz spannt die Bridge „DC192-Bridge“ auf (Passwort dc192bridge, http://192.168.4.1). Im Heimnetz ist sie als http://dc192.local erreichbar; dort gibt es auch eine Weboberfläche.
+• USB (nur ESP32-S3): Kabel am UART-Anschluss (CH343, z. B. COM6).
+• Bridge-Einstellungen (Seite „Verbindung“): Bluetooth und WLAN einzeln an/aus, Namen, Heimnetz, eigenes Netz, Hostname, Sendepause, Baudrate, MIDI-Pin. Nach dem Speichern startet die Bridge neu und die App verbindet sich wieder. Beide Funkwege gleichzeitig aus geht nicht.
+• Notfall: BOOT-Taste der Bridge in den ersten 10 Sekunden nach dem Einstecken 1 Sekunde halten → WLAN (eigenes Netz) und Bluetooth wieder an.
 """;
 }

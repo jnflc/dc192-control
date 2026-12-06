@@ -1,26 +1,27 @@
 # DC-192 Control
 
-Szenen-Editor und Fernsteuerung für das DMX-Pult **Botex DC-192**. Es gibt eine Windows-11-App, eine iPad-/iPhone-App und eine ESP32-S3-Bridge.
+Szenen-Editor und Fernsteuerung für das DMX-Pult **Botex DC-192**. Es gibt eine Windows-11-App, eine iPad-/iPhone-App und eine kleine ESP32-Bridge (ESP32-C3 oder ESP32-S3), die im Pult steckt.
 
 ```
- Windows-App ──USB/WLAN──┐
-                         ├── ESP32-S3-Bridge ──RS-485── vordere „USB PORT“-Buchse ── DC-192
- iPad-App ─────WLAN──────┘          └──DIN-MIDI (optional)── MIDI IN ──────────────┘
+ Windows-App ──Bluetooth/WLAN/(USB)──┐
+                                     ├── ESP32-Bridge ──RS-485── vordere „USB PORT“-Buchse ── DC-192
+ iPad-App ─────Bluetooth/WLAN────────┘        └──DIN-MIDI (optional)── MIDI IN ──────────────┘
 ```
 
 - **Szenen lesen, bearbeiten und zurückschreiben:** alle 30 Bänke × 8 Szenen × 192 Kanäle, über die vordere Buchse des Pults. Die ist in Wahrheit RS-485 und kein USB, siehe [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Farbwahl:** pro Gerät einen Lampentyp wählen (RGB, RGBW, Dimmer + RGB + Strobe … oder eigene Belegung wie `DRGBS`), dann Farbe per Schnellwahl oder Farbrad setzen. Geräte mit mehreren Zellen (z. B. `RGBWRGBWRGBWRGBW`) bekommen einen Farbwähler pro Segment. Es gibt auch eine Farbe für alle Geräte auf einmal. Die Lampentypen speichert nur die App.
 - **Chase-Editor:** Steps aus Bank und Szene zusammenstellen, ganze Bänke einfügen, umsortieren, löschen. Format siehe [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Live-Steuerung per MIDI:** Bank, Szene, Chase, Audio, Auto, Blackout. Dazu ein MIDI-Monitor für die USB-MIDI-Buchse hinten.
+- **Bridge-Einstellungen aus den Apps:** Bluetooth und WLAN einzeln an/aus, Namen, Heimnetz, eigenes Netz, Hostname, Sendepause, Baudrate, MIDI-Pin. Siehe [docs/HARDWARE.md](docs/HARDWARE.md).
 - **Sicherungen** als `.bin`-Dateien im Rohformat des Pults (64 KiB).
 
 ## Inhalt
 
 | Ordner | |
 |---|---|
-| `firmware/` | ESP32-S3-Firmware (PlatformIO, Arduino): RS-485-Link, WLAN, HTTP-API, mDNS, MIDI-Out |
+| `firmware/` | Bridge-Firmware für ESP32-C3 und ESP32-S3 (PlatformIO, Arduino): RS-485-Link, Bluetooth LE (Befehle + BLE-MIDI), WLAN, HTTP-API, mDNS, MIDI-Out, Einstellungen im Flash |
 | `windows/` | Windows-11-App (WinUI 3, .NET 8, entpackt/self-contained) |
-| `ios/` | iPadOS/iOS-App (SwiftUI, CoreMIDI, Bonjour). Das Projekt wird mit XcodeGen erzeugt |
+| `ios/` | iPadOS/iOS-App (SwiftUI, CoreBluetooth, CoreMIDI, Bonjour). Das Projekt wird mit XcodeGen erzeugt |
 | `tools/` | Python-Werkzeuge (`dc192_link.py` für Lesen/Schreiben per Kommandozeile) |
 | `captures/` | erste Speicher-Sicherung des Pults (Referenz) |
 | `docs/` | Protokoll, Speicherformat, Hardware |
@@ -31,9 +32,9 @@ GitHub Actions baut bei jedem Push:
 
 - `DC192-ios-unsigned-ipa`: unsignierte `.ipa`, z. B. mit **SideStore** und kostenloser Apple-ID installieren
 - `DC192Control-win-x64`: Windows-App, entpacken und `DC192Control.exe` starten
-- `dc192-bridge-firmware`: `firmware.bin` und `dc192-bridge-merged.bin` (an 0x0 flashen)
+- `dc192-bridge-firmware`: `dc192-bridge-c3-merged.bin` und `dc192-bridge-s3-merged.bin` (an 0x0 flashen) sowie die reinen App-Images
 
-Bei einem Tag `v*` landen die drei Dateien zusätzlich in einem GitHub-Release.
+Bei einem Tag `v*` landen die Dateien zusätzlich in einem GitHub-Release.
 
 ### Lokal bauen (Windows)
 
@@ -64,7 +65,7 @@ Bei sehr langen Ordnerpfaden scheitert der WinUI-XAML-Compiler ohne Meldung. Dan
 
 Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
-## Teststand (2026-12-06)
+## Teststand (2026-12-07)
 
 | Punkt | Stand |
 |---|---|
@@ -79,6 +80,10 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | Fade/Speed | werden nicht gespeichert (reine Live-Fader) |
 | Einstellungsblock 0x0100 | noch nicht entschlüsselt |
 | Pult lesen/schreiben mit Firmware v2 | **am Pult bestätigt** (Rückmeldung 2026-12-06) |
+| Firmware v3 (ESP32-C3) | baut für C3 und S3; auf den C3 geflasht, startet (USB-Pins werden freigegeben). Bluetooth/WLAN am C3 noch nicht getestet – der Entwicklungs-PC hat weder Bluetooth noch WLAN |
+| Windows: Bluetooth-Verbindung | gebaut; Suche meldet fehlendes Bluetooth sauber; Verbindung mit echter Bridge noch nicht getestet |
+| Windows: Bridge-Einstellungen | gegen eine nachgebaute Bridge (HTTP) geprüft: laden, ändern, speichern, Neustart, automatisch wiederverbinden |
+| iOS: Bluetooth + Bridge-Einstellungen | nur gebaut |
 | Farbwahl inkl. Segmente | Windows geprüft (Anzeige, Farbrad, Segmentleisten); iOS nur gebaut |
 
 Falls das Schreiben einmal abbricht, mit größerer Pause senden: `python tools/dc192_link.py COM6 write datei.bin` verwendet 50 ms, der serielle Befehl `SEND 200` 200 ms.

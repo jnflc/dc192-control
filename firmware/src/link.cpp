@@ -1,5 +1,5 @@
 // RS-485 link to the Botex DC-192 front "USB PORT" (it is not USB: D+ = A, D- = B, 37500 baud 8N1).
-// GPIO20 = D+ (A), GPIO19 = D- (B) of the ESP32-S3 (the native USB pads, used as plain GPIO).
+// D+ (A) and D- (B) are the chip's native USB pads used as plain GPIO (pins in board.h).
 // RX: UART1 reads D+. TX: UART1 TXD routed to D+ and inverted to D-, only while sending.
 //
 // Stream format (both directions):
@@ -11,13 +11,13 @@
 #include "driver/uart.h"
 #include "soc/usb_serial_jtag_reg.h"
 #include "soc/gpio_sig_map.h"
-#include "rom/gpio.h"
+#include "esp_rom_gpio.h"
 #include "link.h"
+#include "board.h"
 
-static const int PIN_DM = 19;
-static const int PIN_DP = 20;
+static const int PIN_DM = PIN_USB_DM;
+static const int PIN_DP = PIN_USB_DP;
 static const uart_port_t LINK = UART_NUM_1;
-static const uint32_t BAUD = 37500;
 
 uint8_t* g_img = nullptr;                 // 64 KiB memory image (PSRAM)
 static uint8_t g_have[IMG_PACKETS / 8];   // which packets were received since the last reset
@@ -48,8 +48,8 @@ static void pinsListen() {
   io.pull_down_en = GPIO_PULLDOWN_DISABLE;
   io.intr_type = GPIO_INTR_DISABLE;
   gpio_config(&io);
-  gpio_matrix_out(PIN_DP, SIG_GPIO_OUT_IDX, false, false);
-  gpio_matrix_out(PIN_DM, SIG_GPIO_OUT_IDX, false, false);
+  esp_rom_gpio_connect_out_signal(PIN_DP, SIG_GPIO_OUT_IDX, false, false);
+  esp_rom_gpio_connect_out_signal(PIN_DM, SIG_GPIO_OUT_IDX, false, false);
   gpio_set_direction((gpio_num_t)PIN_DP, GPIO_MODE_INPUT);
   gpio_set_direction((gpio_num_t)PIN_DM, GPIO_MODE_INPUT);
   uart_set_pin(LINK, UART_PIN_NO_CHANGE, PIN_DP, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
@@ -60,19 +60,24 @@ static void pinsDrive() {
   gpio_set_level((gpio_num_t)PIN_DM, 0);
   gpio_set_direction((gpio_num_t)PIN_DP, GPIO_MODE_OUTPUT);
   gpio_set_direction((gpio_num_t)PIN_DM, GPIO_MODE_OUTPUT);
-  gpio_matrix_out(PIN_DP, U1TXD_OUT_IDX, false, false);
-  gpio_matrix_out(PIN_DM, U1TXD_OUT_IDX, true, false);
+  esp_rom_gpio_connect_out_signal(PIN_DP, U1TXD_OUT_IDX, false, false);
+  esp_rom_gpio_connect_out_signal(PIN_DM, U1TXD_OUT_IDX, true, false);
 }
 
 void linkSetEventHandler(LinkEventFn fn) { g_evt = fn; }
 static void emit(const char* ev, int a, int b) { if (g_evt) g_evt(ev, a, b); }
 
-void linkBegin() {
+void linkBegin(uint32_t baud) {
+#if HAS_PSRAM_IMAGE
   g_img = (uint8_t*)ps_malloc(IMG_SIZE);
+  if (!g_img) g_img = (uint8_t*)malloc(IMG_SIZE);
+#else
+  g_img = (uint8_t*)malloc(IMG_SIZE);
+#endif
   memset(g_img, 0xFF, IMG_SIZE);
   releaseUsbPads();
   uart_config_t cfg = {};
-  cfg.baud_rate = (int)BAUD;
+  cfg.baud_rate = (int)baud;
   cfg.data_bits = UART_DATA_8_BITS;
   cfg.parity = UART_PARITY_DISABLE;
   cfg.stop_bits = UART_STOP_BITS_1;
@@ -194,15 +199,19 @@ bool linkStartSend(uint32_t gapMs) {
   g_txAbort = false;
   g_txPos = 0;
   g_txState = 1;
-  xTaskCreatePinnedToCore(sendTask, "dc192tx", 6144, nullptr, 5, nullptr, 1);
+  xTaskCreatePinnedToCore(sendTask, "dc192tx", 6144, nullptr, 5, nullptr, portNUM_PROCESSORS > 1 ? 1 : 0);
   return true;
 }
 
 void linkAbortSend() { g_txAbort = true; }
 
 void linkLevels(uint32_t* dm, uint32_t* dp) {
+#if HAS_LEVEL_ADC
   if (g_txState == 1) { *dm = *dp = 0; return; }
   *dm = analogReadMilliVolts(PIN_DM);
   *dp = analogReadMilliVolts(PIN_DP);
-  pinsListen();  // analogRead moves the pads to the RTC domain; give them back to the UART
+  pinsListen();
+#else
+  *dm = *dp = 0;  // USB pads have no ADC on this chip
+#endif  // analogRead moves the pads to the RTC domain; give them back to the UART
 }

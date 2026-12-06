@@ -67,17 +67,19 @@ jobs:
         working-directory: firmware
         run: |
           pip install platformio esptool
-          pio run
-          python -m esptool --chip esp32s3 merge_bin -o dc192-bridge-merged.bin --flash_mode dio --flash_size 16MB \
-            0x0 .pio/build/dc192-bridge/bootloader.bin 0x8000 .pio/build/dc192-bridge/partitions.bin \
-            0xe000 ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin \
-            0x10000 .pio/build/dc192-bridge/firmware.bin
+          pio run -e c3 -e s3
+          A0=~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin
+          mkdir -p out
+          for t in c3 s3; do
+            B=.pio/build/$t
+            python -m esptool --chip esp32$t merge_bin -o out/dc192-bridge-$t-merged.bin --flash_mode keep --flash_size keep               0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 $A0 0x10000 $B/firmware.bin
+            cp $B/firmware.bin out/dc192-bridge-$t-app.bin
+          done
+          ls -l out
       - uses: actions/upload-artifact@v4
         with:
           name: dc192-bridge-firmware
-          path: |
-            firmware/.pio/build/dc192-bridge/firmware.bin
-            firmware/dc192-bridge-merged.bin
+          path: firmware/out/*.bin
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -96,4 +98,4 @@ jobs:
           files: |
             art/DC192-ios-unsigned-ipa/DC192-unsigned.ipa
             art/DC192Control-win-x64.zip
-            art/dc192-bridge-firmware/dc192-bridge-merged.bin
+            art/dc192-bridge-firmware/*.bin

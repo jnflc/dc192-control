@@ -1,8 +1,17 @@
 import Foundation
 import SwiftUI
 
+enum ConnMode: String, CaseIterable, Identifiable {
+    case ble = "Bluetooth", wifi = "WLAN"
+    var id: String { rawValue }
+}
+
 @MainActor
 final class AppState: ObservableObject {
+    @Published var mode: ConnMode { didSet { UserDefaults.standard.set(mode.rawValue, forKey: "mode"); status = nil; statusError = nil } }
+    /// Last Bluetooth bridge (CoreBluetooth peripheral identifier).
+    @Published var bleDevice: String? { didSet { UserDefaults.standard.set(bleDevice, forKey: "bleDevice") } }
+    let ble = BleBridge()
     @Published var image: Dc192Image { didSet { scheduleSave() } }
     @Published var bank = 0
     @Published var scene = 0
@@ -39,14 +48,18 @@ final class AppState: ObservableObject {
     private var transferTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
 
-    var bridge: BridgeClient { BridgeClient(host: host) }
+    var bridge: BridgeTransport { mode == .ble ? ble : BridgeClient(host: host) }
     var sceneIndex: Int { Dc192Image.sceneIndex(bank: bank, scene: scene) }
 
     static var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
     static var workingCopy: URL { documents.appendingPathComponent("arbeitskopie.bin") }
 
     init() {
-        host = UserDefaults.standard.string(forKey: "host") ?? "dc192.local"
+        let d = UserDefaults.standard
+        host = d.string(forKey: "host") ?? "dc192.local"
+        // Older installs used WLAN only; new ones start with Bluetooth (ESP32-C3 bridge).
+        mode = ConnMode(rawValue: d.string(forKey: "mode") ?? "") ?? (d.string(forKey: "host") != nil ? .wifi : .ble)
+        bleDevice = d.string(forKey: "bleDevice")
         var p = UserDefaults.standard.stringArray(forKey: "profiles") ?? []
         while p.count < Dc192Image.fixtures { p.append("") }
         profiles = Array(p.prefix(Dc192Image.fixtures))
@@ -68,8 +81,35 @@ final class AppState: ObservableObject {
     }
 
     func refreshStatus() async {
+        if mode == .ble && !ble.connected {
+            status = nil
+            statusError = bleDevice == nil ? "Keine Bridge gewählt – bitte suchen." : "Nicht per Bluetooth verbunden."
+            return
+        }
         do { status = try await bridge.status(); statusError = nil }
         catch { status = nil; statusError = error.localizedDescription }
+    }
+
+    /// At start: reconnect to the last Bluetooth bridge, or check the WLAN address.
+    func autoConnect() async {
+        if mode == .ble, let s = bleDevice, let id = UUID(uuidString: s) {
+            await connectBle(id)
+        } else {
+            await refreshStatus()
+        }
+    }
+
+    func connectBle(_ id: UUID) async {
+        do {
+            statusError = nil
+            try await ble.connect(id)
+            bleDevice = id.uuidString
+        } catch {
+            status = nil
+            statusError = error.localizedDescription
+            return
+        }
+        await refreshStatus()
     }
 
     func load(bytes: [UInt8]) -> Bool {

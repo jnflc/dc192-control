@@ -13,7 +13,8 @@ namespace Dc192Control.Core;
 
 public sealed record BridgeStatus(
     string Firmware, bool ImageValid, int RxPackets, bool RxComplete, int RxIdleMs,
-    int TxState, int TxPos, int TxTotal, string Wifi, string Ip, string Ssid)
+    int TxState, int TxPos, int TxTotal, string Wifi, string Ip, string Ssid,
+    string Board = "", string Ble = "", string BleName = "", string Host = "")
 {
     public static BridgeStatus Parse(string json)
     {
@@ -23,11 +24,12 @@ public sealed record BridgeStatus(
         int I(string k) => r.TryGetProperty(k, out var v) && v.TryGetInt32(out var x) ? x : 0;
         bool B(string k) => r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
         return new BridgeStatus(S("fw"), B("image_valid"), I("rx_packets"), B("rx_complete"), I("rx_idle_ms"),
-            I("tx_state"), I("tx_pos"), I("tx_total"), S("wifi"), S("ip"), S("ssid"));
+            I("tx_state"), I("tx_pos"), I("tx_total"), S("wifi"), S("ip"), S("ssid"),
+            S("board"), S("ble"), S("ble_name"), S("host"));
     }
 }
 
-/// <summary>Connection to the ESP32-S3 bridge (USB serial or WLAN/HTTP).</summary>
+/// <summary>Connection to the bridge: USB serial, Bluetooth LE or WLAN/HTTP.</summary>
 public interface IBridge : IDisposable
 {
     string Description { get; }
@@ -35,15 +37,21 @@ public interface IBridge : IDisposable
     Task ResetReceiveAsync(CancellationToken ct = default);
     Task<byte[]> GetImageAsync(IProgress<double>? progress = null, CancellationToken ct = default);
     Task PutImageAsync(byte[] image, IProgress<double>? progress = null, CancellationToken ct = default);
-    Task StartSendAsync(int gapMs = 50, CancellationToken ct = default);
+    /// <summary>Starts sending the image to the console; null = the pause configured in the bridge.</summary>
+    Task StartSendAsync(int? gapMs = null, CancellationToken ct = default);
     Task AbortSendAsync(CancellationToken ct = default);
     Task SendMidiAsync(byte[] bytes, CancellationToken ct = default);
     Task SetWifiAsync(string ssid, string password, CancellationToken ct = default);
+    /// <summary>All bridge settings (firmware 3+), see firmware/src/config.cpp.</summary>
+    Task<JsonElement> GetConfigAsync(CancellationToken ct = default);
+    /// <summary>Stores settings; throws with the bridge's messages if a value is rejected.</summary>
+    Task SetConfigAsync(IReadOnlyList<KeyValuePair<string, string>> values, CancellationToken ct = default);
+    Task RestartAsync(CancellationToken ct = default);
 }
 
-public sealed class SerialBridge : IBridge
+/// <summary>Line-based command protocol of the bridge (USB serial console and Bluetooth LE).</summary>
+public abstract class LineBridge : IBridge
 {
-    private readonly SerialPort _port;
     private readonly StringBuilder _rx = new();
     private readonly object _lock = new();
     private readonly List<(Func<string, bool> match, TaskCompletionSource<string> tcs)> _waiters = new();
@@ -51,21 +59,15 @@ public sealed class SerialBridge : IBridge
     private Action<string>? _collector;
 
     public event Action<string>? LineReceived;
-    public string Description => $"USB ({_port.PortName})";
+    public abstract string Description { get; }
+    /// <summary>Sends raw text (the caller adds the line end).</summary>
+    protected abstract Task WriteAsync(string text, CancellationToken ct);
+    /// <summary>Factor for timeouts (Bluetooth is slower than USB).</summary>
+    protected virtual double TimeoutScale => 1;
 
-    public SerialBridge(string portName)
+    /// <summary>Feed received text into the line parser.</summary>
+    protected void OnText(string chunk)
     {
-        _port = new SerialPort(portName, 921600) { DtrEnable = false, RtsEnable = false, NewLine = "\n", Encoding = Encoding.ASCII };
-        _port.DataReceived += OnData;
-        _port.Open();
-    }
-
-    public static string[] Ports() => SerialPort.GetPortNames().OrderBy(p => p.Length).ThenBy(p => p).ToArray();
-
-    private void OnData(object sender, SerialDataReceivedEventArgs e)
-    {
-        string chunk;
-        try { chunk = _port.ReadExisting(); } catch { return; }
         List<string> lines = new();
         lock (_lock)
         {
@@ -93,40 +95,47 @@ public sealed class SerialBridge : IBridge
         LineReceived?.Invoke(line);
     }
 
-    private async Task<string> CommandAsync(string cmd, Func<string, bool> match, int timeoutMs, CancellationToken ct)
+    private Task<string> Expect(Func<string, bool> match, int timeoutMs, string what, CancellationToken ct)
     {
         var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_lock) _waiters.Add((match, tcs));
-        _port.Write(cmd + "\n");
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(timeoutMs);
-        await using (cts.Token.Register(() => tcs.TrySetException(new TimeoutException($"Bridge antwortet nicht auf „{cmd.Split(' ')[0]}“."))))
-            return await tcs.Task.ConfigureAwait(false);
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter((int)(timeoutMs * TimeoutScale));
+        var reg = cts.Token.Register(() =>
+        {
+            lock (_lock) _waiters.RemoveAll(w => w.tcs == tcs);
+            tcs.TrySetException(ct.IsCancellationRequested ? new OperationCanceledException(ct) : new TimeoutException($"Bridge antwortet nicht auf „{what}“."));
+        });
+        tcs.Task.ContinueWith(_ => { reg.Dispose(); cts.Dispose(); }, TaskScheduler.Default);
+        return tcs.Task;
+    }
+
+    private async Task<string> CommandAsync(string cmd, Func<string, bool> match, int timeoutMs, CancellationToken ct)
+    {
+        var t = Expect(match, timeoutMs, cmd.Split(' ')[0], ct);
+        await WriteAsync(cmd + "\n", ct).ConfigureAwait(false);
+        return await t.ConfigureAwait(false);
     }
 
     private static void ThrowIfErr(string reply) { if (reply.StartsWith("# ERR")) throw new InvalidOperationException("Bridge: " + reply[2..]); }
 
-    public async Task<BridgeStatus> GetStatusAsync(CancellationToken ct = default)
+    private async Task<T> Locked<T>(Func<Task<T>> f, CancellationToken ct)
     {
-        await _cmd.WaitAsync(ct);
-        try
-        {
-            var r = await CommandAsync("INFO", l => l.StartsWith("# INFO "), 3000, ct);
-            return BridgeStatus.Parse(r[7..]);
-        }
+        await _cmd.WaitAsync(ct).ConfigureAwait(false);
+        try { return await f().ConfigureAwait(false); }
         finally { _cmd.Release(); }
     }
 
-    public async Task ResetReceiveAsync(CancellationToken ct = default)
-    {
-        await _cmd.WaitAsync(ct);
-        try { await CommandAsync("RX", l => l.StartsWith("# OK rx"), 3000, ct); }
-        finally { _cmd.Release(); }
-    }
+    private Task Locked(Func<Task> f, CancellationToken ct) => Locked(async () => { await f(); return 0; }, ct);
 
-    public async Task<byte[]> GetImageAsync(IProgress<double>? progress = null, CancellationToken ct = default)
+    public Task<BridgeStatus> GetStatusAsync(CancellationToken ct = default) => Locked(async () =>
+        BridgeStatus.Parse((await CommandAsync("INFO", l => l.StartsWith("# INFO "), 3000, ct))[7..]), ct);
+
+    public Task ResetReceiveAsync(CancellationToken ct = default)
+        => Locked(() => CommandAsync("RX", l => l.StartsWith("# OK rx"), 3000, ct), ct);
+
+    public Task<byte[]> GetImageAsync(IProgress<double>? progress = null, CancellationToken ct = default) => Locked(async () =>
     {
-        await _cmd.WaitAsync(ct);
         var img = new byte[Dc192Image.Size];
         int count = 0;
         try
@@ -141,58 +150,94 @@ public sealed class SerialBridge : IBridge
             };
             await CommandAsync("GET", l => l == "# IMG END", 20000, ct);
         }
-        finally { _collector = null; _cmd.Release(); }
+        finally { _collector = null; }
         if (count != 512) throw new InvalidOperationException($"Unvollständige Übertragung ({count}/512 Pakete).");
         return img;
-    }
+    }, ct);
 
-    public async Task PutImageAsync(byte[] image, IProgress<double>? progress = null, CancellationToken ct = default)
+    /// <summary>Uploads the image in 128-byte PUT lines, several in flight to hide the round-trip time.</summary>
+    public Task PutImageAsync(byte[] image, IProgress<double>? progress = null, CancellationToken ct = default) => Locked(async () =>
     {
-        await _cmd.WaitAsync(ct);
-        try
+        const int window = 8;
+        var pending = new Queue<Task<string>>();
+        for (int a = 0; a < Dc192Image.Size; a += 128)
         {
-            for (int a = 0; a < Dc192Image.Size; a += 128)
-            {
-                string addr = a.ToString("X4");
-                var r = await CommandAsync($"PUT {addr} {Convert.ToHexString(image, a, 128)}",
-                    l => l == "# OK " + addr || l.StartsWith("# ERR"), 3000, ct);
-                ThrowIfErr(r);
-                if (a % 4096 == 0) progress?.Report(a / (double)Dc192Image.Size);
-            }
-            progress?.Report(1);
+            string addr = a.ToString("X4");
+            pending.Enqueue(Expect(l => l == "# OK " + addr || l.StartsWith("# ERR"), 5000, "PUT", ct));
+            await WriteAsync($"PUT {addr} {Convert.ToHexString(image, a, 128)}\n", ct);
+            if (pending.Count >= window) ThrowIfErr(await pending.Dequeue());
+            if (a % 4096 == 0) progress?.Report(a / (double)Dc192Image.Size);
         }
-        finally { _cmd.Release(); }
-    }
+        while (pending.Count > 0) ThrowIfErr(await pending.Dequeue());
+        progress?.Report(1);
+    }, ct);
 
-    public async Task StartSendAsync(int gapMs = 50, CancellationToken ct = default)
+    public Task StartSendAsync(int? gapMs = null, CancellationToken ct = default) => Locked(async () =>
+        ThrowIfErr(await CommandAsync(gapMs is int g ? $"SEND {g}" : "SEND", l => l.StartsWith("# OK send") || l.StartsWith("# ERR"), 3000, ct)), ct);
+
+    public Task AbortSendAsync(CancellationToken ct = default)
+        => Locked(() => CommandAsync("ABORT", l => l.StartsWith("# OK abort"), 3000, ct), ct);
+
+    public Task SendMidiAsync(byte[] bytes, CancellationToken ct = default)
+        => Locked(() => CommandAsync("MIDI " + Convert.ToHexString(bytes), l => l.StartsWith("# OK midi"), 3000, ct), ct);
+
+    public Task SetWifiAsync(string ssid, string password, CancellationToken ct = default)
+        => Locked(() => CommandAsync($"WIFI {ssid}\t{password}", l => l.StartsWith("# OK wifi") || l.StartsWith("# WIFI "), 30000, ct), ct);
+
+    public Task<JsonElement> GetConfigAsync(CancellationToken ct = default) => Locked(async () =>
     {
-        await _cmd.WaitAsync(ct);
-        try { ThrowIfErr(await CommandAsync($"SEND {gapMs}", l => l.StartsWith("# OK send") || l.StartsWith("# ERR"), 3000, ct)); }
-        finally { _cmd.Release(); }
-    }
+        var r = await CommandAsync("CFG", l => l.StartsWith("# CFG ") || l.StartsWith("# ERR"), 3000, ct);
+        if (!r.StartsWith("# CFG ")) throw new InvalidOperationException("Die Firmware der Bridge ist zu alt für Einstellungen (Version 3 nötig).");
+        using var doc = JsonDocument.Parse(r[6..]);
+        return doc.RootElement.Clone();
+    }, ct);
 
-    public async Task AbortSendAsync(CancellationToken ct = default)
+    public Task SetConfigAsync(IReadOnlyList<KeyValuePair<string, string>> values, CancellationToken ct = default) => Locked(async () =>
     {
-        await _cmd.WaitAsync(ct);
-        try { await CommandAsync("ABORT", l => l.StartsWith("# OK abort"), 3000, ct); }
-        finally { _cmd.Release(); }
-    }
+        var errors = new List<string>();
+        foreach (var (k, v) in values)
+        {
+            if (v.Contains('\n')) { errors.Add($"{k}: Zeilenumbruch nicht erlaubt"); continue; }
+            var r = await CommandAsync($"SET {k} {v}", l => l.StartsWith("# OK set " + k) || l.StartsWith("# ERR"), 3000, ct);
+            if (r.StartsWith("# ERR")) errors.Add(r.StartsWith("# ERR set ") ? r[10..] : r[2..]);
+        }
+        if (errors.Count > 0) throw new InvalidOperationException(string.Join("\n", errors));
+    }, ct);
 
-    public async Task SendMidiAsync(byte[] bytes, CancellationToken ct = default)
+    public Task RestartAsync(CancellationToken ct = default)
+        => Locked(() => CommandAsync("RESTART", l => l.StartsWith("# OK restart"), 3000, ct), ct);
+
+    public abstract void Dispose();
+}
+
+public sealed class SerialBridge : LineBridge
+{
+    private readonly SerialPort _port;
+    public override string Description => $"USB ({_port.PortName})";
+
+    public SerialBridge(string portName)
     {
-        await _cmd.WaitAsync(ct);
-        try { await CommandAsync("MIDI " + Convert.ToHexString(bytes), l => l.StartsWith("# OK midi"), 3000, ct); }
-        finally { _cmd.Release(); }
+        _port = new SerialPort(portName, 921600) { DtrEnable = false, RtsEnable = false, NewLine = "\n", Encoding = Encoding.UTF8 };
+        _port.DataReceived += OnData;
+        _port.Open();
     }
 
-    public async Task SetWifiAsync(string ssid, string password, CancellationToken ct = default)
+    public static string[] Ports() => SerialPort.GetPortNames().OrderBy(p => p.Length).ThenBy(p => p).ToArray();
+
+    private void OnData(object sender, SerialDataReceivedEventArgs e)
     {
-        await _cmd.WaitAsync(ct);
-        try { await CommandAsync($"WIFI {ssid}\t{password}", l => l.StartsWith("# WIFI "), 30000, ct); }
-        finally { _cmd.Release(); }
+        string chunk;
+        try { chunk = _port.ReadExisting(); } catch { return; }
+        OnText(chunk);
     }
 
-    public void Dispose()
+    protected override Task WriteAsync(string text, CancellationToken ct)
+    {
+        _port.Write(text);
+        return Task.CompletedTask;
+    }
+
+    public override void Dispose()
     {
         try { _port.DataReceived -= OnData; _port.Close(); } catch { }
         _port.Dispose();
@@ -238,7 +283,7 @@ public sealed class HttpBridge : IBridge
         progress?.Report(1);
     }
 
-    public Task StartSendAsync(int gapMs = 50, CancellationToken ct = default) => PostAsync($"api/send?gap={gapMs}", null, ct);
+    public Task StartSendAsync(int? gapMs = null, CancellationToken ct = default) => PostAsync(gapMs is int g ? $"api/send?gap={g}" : "api/send", null, ct);
     public Task AbortSendAsync(CancellationToken ct = default) => PostAsync("api/abort", null, ct);
     public Task SendMidiAsync(byte[] bytes, CancellationToken ct = default)
         => PostAsync("api/midi", new StringContent(Convert.ToHexString(bytes)), ct);
@@ -248,6 +293,26 @@ public sealed class HttpBridge : IBridge
         try { await PostAsync("api/wifi", new FormUrlEncodedContent(new Dictionary<string, string> { ["ssid"] = ssid, ["pass"] = password }), ct); }
         catch (HttpRequestException) { /* bridge restarts */ }
     }
+
+    public async Task<JsonElement> GetConfigAsync(CancellationToken ct = default)
+    {
+        var r = await _http.GetAsync("api/config", ct);
+        if (!r.IsSuccessStatusCode) throw new InvalidOperationException("Die Firmware der Bridge ist zu alt für Einstellungen (Version 3 nötig).");
+        using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.Clone();
+    }
+
+    public async Task SetConfigAsync(IReadOnlyList<KeyValuePair<string, string>> values, CancellationToken ct = default)
+    {
+        var r = await _http.PostAsync("api/config", new FormUrlEncodedContent(values), ct);
+        var body = await r.Content.ReadAsStringAsync(ct);
+        if (!r.IsSuccessStatusCode) throw new InvalidOperationException("Bridge: " + body);
+        using var doc = JsonDocument.Parse(body);
+        if (!doc.RootElement.GetProperty("ok").GetBoolean())
+            throw new InvalidOperationException(string.Join("\n", doc.RootElement.GetProperty("errors").EnumerateArray().Select(e => e.GetString())));
+    }
+
+    public Task RestartAsync(CancellationToken ct = default) => PostAsync("api/restart", null, ct);
 
     public void Dispose() => _http.Dispose();
 }
@@ -281,7 +346,7 @@ public static class Transfer
     {
         progress.Report(("Lade Abbild in die Bridge …", 0));
         await b.PutImageAsync(image, null, ct);
-        await b.StartSendAsync(50, ct);
+        await b.StartSendAsync(null, ct);
         try
         {
             while (true)

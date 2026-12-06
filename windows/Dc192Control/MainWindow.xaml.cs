@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,6 +23,8 @@ public sealed class AppSettings
     public int Mode { get; set; }
     public string Port { get; set; } = "";
     public string Host { get; set; } = "dc192.local";
+    public ulong BleAddress { get; set; }
+    public string BleName { get; set; } = "";
     public string MidiOut { get; set; } = "";
     public int MidiChannel { get; set; } = 1;
     /// <summary>Channel layout code per fixture slot (see FixtureProfile).</summary>
@@ -806,11 +809,20 @@ public sealed partial class MainWindow : Window
     private void ChaseStepsView_DoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e) => OpenStepScene();
 
     // ===================== connection =====================
+    private const int ModeUsb = 0, ModeWifi = 1, ModeBle = 2;
+    private JsonElement? _cfg;
+
     private void ConnMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        bool usb = ConnMode.SelectedIndex == 0;
-        SerialPanel.Visibility = usb ? Visibility.Visible : Visibility.Collapsed;
-        HostBox.Visibility = usb ? Visibility.Collapsed : Visibility.Visible;
+        int m = ConnMode.SelectedIndex;
+        SerialPanel.Visibility = m == ModeUsb ? Visibility.Visible : Visibility.Collapsed;
+        HostBox.Visibility = m == ModeWifi ? Visibility.Visible : Visibility.Collapsed;
+        BlePanel.Visibility = m == ModeBle ? Visibility.Visible : Visibility.Collapsed;
+        if (m == ModeBle && BleBox.Items.Count == 0 && _settings.BleAddress != 0)
+        {
+            BleBox.Items.Add(new BleDeviceInfo(_settings.BleAddress, string.IsNullOrEmpty(_settings.BleName) ? "DC192-Bridge" : _settings.BleName, 0));
+            BleBox.SelectedIndex = 0;
+        }
     }
 
     private void PortRefresh_Click(object? sender, RoutedEventArgs? e)
@@ -821,37 +833,107 @@ public sealed partial class MainWindow : Window
         else if (PortBox.Items.Count > 0) PortBox.SelectedIndex = 0;
     }
 
+    private async void BleScan_Click(object sender, RoutedEventArgs e)
+    {
+        BleScanButton.IsEnabled = false;
+        BleScanRing.IsActive = true;
+        try
+        {
+            var list = await BleBridge.ScanAsync(TimeSpan.FromSeconds(4));
+            BleBox.Items.Clear();
+            foreach (var d in list) BleBox.Items.Add(d);
+            var last = list.FirstOrDefault(d => d.Address == _settings.BleAddress);
+            if (last != null) BleBox.SelectedItem = last;
+            else if (list.Count > 0) BleBox.SelectedIndex = 0;
+            if (list.Count == 0) ShowInfo("Keine Bridge gefunden. Steckt sie im Pult, und ist Bluetooth in der Bridge eingeschaltet?", InfoBarSeverity.Warning, "Bluetooth");
+        }
+        catch (Exception ex)
+        {
+            ShowInfo(BleError(ex), InfoBarSeverity.Error, "Bluetooth");
+        }
+        finally
+        {
+            BleScanButton.IsEnabled = true;
+            BleScanRing.IsActive = false;
+        }
+    }
+
+    private static string BleError(Exception ex) =>
+        ex.HResult == unchecked((int)0x8007048F) || ex.Message.Contains("RadioNotAvailable") || ex is UnauthorizedAccessException
+            ? "Bluetooth ist an diesem PC nicht verfügbar oder ausgeschaltet (Windows-Einstellungen → Bluetooth und Geräte)."
+            : ex.Message;
+
     private async Task AutoConnectAsync()
     {
-        // Only auto-connect to the port that worked last time, never to some other COM port.
-        if (_settings.Mode == 0 && (string.IsNullOrEmpty(_settings.Port) || PortBox.SelectedItem as string != _settings.Port)) return;
+        // Only auto-connect to what worked last time, never to some other COM port or device.
+        if (_settings.Mode == ModeUsb && (string.IsNullOrEmpty(_settings.Port) || PortBox.SelectedItem as string != _settings.Port)) return;
+        if (_settings.Mode == ModeBle && _settings.BleAddress == 0) return;
         await TryConnectAsync(true);
     }
+
+    private static string StatusLine(IBridge b, BridgeStatus st)
+    {
+        var sb = new StringBuilder($"Verbunden: {b.Description}\nFirmware {st.Firmware}");
+        if (st.Board != "") sb.Append($" · {st.Board}");
+        sb.Append($"\nWLAN: {WifiText(st)}");
+        if (st.Ble != "") sb.Append($" · Bluetooth: {(st.Ble == "off" ? "aus" : "an")} ({st.BleName})");
+        return sb.ToString();
+    }
+
+    private static string WifiText(BridgeStatus st) => st.Wifi switch
+    {
+        "off" => "aus",
+        "ap" => $"eigenes Netz {st.Ssid} ({st.Ip})",
+        "sta" => $"{st.Ssid} ({st.Ip}{(st.Host != "" ? ", " + st.Host + ".local" : "")})",
+        "connecting" => $"verbinde mit {st.Ssid} …",
+        _ => $"{st.Wifi} {st.Ssid} {st.Ip}".Trim(),
+    };
 
     private async Task<bool> TryConnectAsync(bool quiet)
     {
         _bridge?.Dispose();
         _bridge = null;
+        _cfg = null;
+        CfgPanel.Visibility = Visibility.Collapsed;
         IBridge? b = null;
         try
         {
-            if (ConnMode.SelectedIndex == 0)
+            switch (ConnMode.SelectedIndex)
             {
-                if (PortBox.SelectedItem is not string port) throw new InvalidOperationException("Kein COM-Port gewählt.");
-                b = new SerialBridge(port);
-                await Task.Delay(300);
-                _settings.Port = port;
-            }
-            else
-            {
-                b = new HttpBridge(HostBox.Text.Trim());
-                _settings.Host = HostBox.Text.Trim();
+                case ModeUsb:
+                    if (PortBox.SelectedItem is not string port) throw new InvalidOperationException("Kein COM-Port gewählt.");
+                    b = new SerialBridge(port);
+                    await Task.Delay(300);
+                    _settings.Port = port;
+                    break;
+                case ModeBle:
+                    if (BleBox.SelectedItem is not BleDeviceInfo dev) throw new InvalidOperationException("Keine Bridge gewählt – bitte „Suchen“ drücken.");
+                    ConnStatus.Text = "Verbinde per Bluetooth …";
+                    BleBridge bb;
+                    try { bb = await BleBridge.ConnectAsync(dev.Address); }
+                    catch (Exception ex) { throw new InvalidOperationException(BleError(ex), ex); }
+                    bb.Disconnected += () => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_bridge != bb) return;
+                        _bridge.Dispose();
+                        _bridge = null;
+                        ConnStatus.Text = "Bluetooth-Verbindung verloren.";
+                        UpdateSceneButtons();
+                    });
+                    b = bb;
+                    _settings.BleAddress = dev.Address;
+                    _settings.BleName = dev.Name;
+                    break;
+                default:
+                    b = new HttpBridge(HostBox.Text.Trim());
+                    _settings.Host = HostBox.Text.Trim();
+                    break;
             }
             var st = await b.GetStatusAsync();
             _bridge = b;
             _settings.Mode = ConnMode.SelectedIndex;
             _settings.Save();
-            ConnStatus.Text = $"Verbunden: {b.Description}\nFirmware {st.Firmware} · WLAN: {st.Wifi} {st.Ssid} {st.Ip}";
+            ConnStatus.Text = StatusLine(b, st);
             UpdateSceneButtons();
             return true;
         }
@@ -871,26 +953,116 @@ public sealed partial class MainWindow : Window
     {
         _bridge?.Dispose();
         _bridge = null;
+        _cfg = null;
+        CfgPanel.Visibility = Visibility.Collapsed;
         ConnStatus.Text = "Getrennt.";
         UpdateSceneButtons();
     }
 
-    private async void Wifi_Click(object sender, RoutedEventArgs e)
+    // ----- bridge settings -----
+    private static string CfgStr(JsonElement c, string k) => c.TryGetProperty(k, out var v) ? (v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : v.ToString()) : "";
+    private static int CfgInt(JsonElement c, string k) => c.TryGetProperty(k, out var v) && v.TryGetInt32(out var x) ? x : 0;
+    private static bool CfgBool(JsonElement c, string k) => c.TryGetProperty(k, out var v) && (v.ValueKind == JsonValueKind.True || (v.ValueKind == JsonValueKind.Number && v.GetInt32() != 0));
+
+    private async void CfgLoad_Click(object sender, RoutedEventArgs e)
     {
         if (!await EnsureBridgeAsync()) return;
         try
         {
-            await _bridge!.SetWifiAsync(SsidBox.Text.Trim(), WifiPassBox.Password);
-            WifiPassBox.Password = "";
-            await Task.Delay(1500);
-            if (_bridge is SerialBridge)
-            {
-                var st = await _bridge.GetStatusAsync();
-                ConnStatus.Text = $"Verbunden: {_bridge.Description}\nFirmware {st.Firmware} · WLAN: {st.Wifi} {st.Ssid} {st.Ip}";
-            }
-            ShowInfo("WLAN-Daten an die Bridge übertragen.", InfoBarSeverity.Success);
+            var c = await _bridge!.GetConfigAsync();
+            _cfg = c;
+            CfgInfo.Text = $"Board: {CfgStr(c, "board")}";
+            CfgBle.IsOn = CfgBool(c, "ble");
+            CfgBleName.Text = CfgStr(c, "ble_name");
+            CfgWifi.IsOn = CfgBool(c, "wifi");
+            CfgSsid.Text = CfgStr(c, "ssid");
+            CfgPass.Password = "";
+            CfgPass.PlaceholderText = CfgBool(c, "pass_set") ? "gespeichert – leer lassen = unverändert" : "";
+            CfgAp.IsOn = CfgBool(c, "ap");
+            CfgApSsid.Text = CfgStr(c, "ap_ssid");
+            CfgApPass.Password = "";
+            bool apSet = CfgBool(c, "ap_pass_set");
+            CfgApOpen.IsChecked = !apSet;
+            CfgApPass.PlaceholderText = apSet ? "gespeichert – leer lassen = unverändert" : "";
+            CfgHost.Text = CfgStr(c, "host");
+            CfgTxGap.Value = CfgInt(c, "tx_gap");
+            CfgBaud.Value = CfgInt(c, "baud");
+            CfgMidiPin.Value = CfgInt(c, "midi_pin");
+            CfgMidiPin.Header = $"MIDI-GPIO (Standard {CfgInt(c, "midi_pin_default")})";
+            CfgPanel.Visibility = Visibility.Visible;
         }
-        catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error, "WLAN"); }
+        catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error, "Bridge-Einstellungen"); }
+    }
+
+    private async void CfgSave_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cfg is not JsonElement c || !await EnsureBridgeAsync()) return;
+        var ch = new List<KeyValuePair<string, string>>();
+        void Str(string key, string val) { if (val != CfgStr(c, key)) ch.Add(new(key, val)); }
+        void Bool(string key, bool val) { if (val != CfgBool(c, key)) ch.Add(new(key, val ? "1" : "0")); }
+        void Int(string key, double val) { if (!double.IsNaN(val) && (int)val != CfgInt(c, key)) ch.Add(new(key, ((int)val).ToString())); }
+
+        if (!CfgWifi.IsOn && !CfgBle.IsOn) { ShowInfo("WLAN und Bluetooth können nicht beide aus sein.", InfoBarSeverity.Warning, "Bridge-Einstellungen"); return; }
+        // Order matters: switch the new radio on before the other one off.
+        if (CfgBle.IsOn) Bool("ble", true);
+        if (CfgWifi.IsOn) Bool("wifi", true);
+        Bool("ble", CfgBle.IsOn);
+        Bool("wifi", CfgWifi.IsOn);
+        ch = ch.DistinctBy(kv => kv.Key + kv.Value).ToList();
+        Str("ble_name", CfgBleName.Text.Trim());
+        Str("ssid", CfgSsid.Text.Trim());
+        if (CfgPass.Password != "") ch.Add(new("pass", CfgPass.Password));
+        else if (CfgSsid.Text.Trim() == "" && CfgBool(c, "pass_set")) ch.Add(new("pass", ""));
+        Bool("ap", CfgAp.IsOn);
+        Str("ap_ssid", CfgApSsid.Text.Trim());
+        if (CfgApOpen.IsChecked == true) { if (CfgBool(c, "ap_pass_set")) ch.Add(new("ap_pass", "")); }
+        else if (CfgApPass.Password != "") ch.Add(new("ap_pass", CfgApPass.Password));
+        else if (!CfgBool(c, "ap_pass_set")) { ShowInfo("Bitte ein Passwort für das eigene Netz eingeben (8–63 Zeichen) oder „ohne Passwort“ ankreuzen.", InfoBarSeverity.Warning, "Bridge-Einstellungen"); return; }
+        Str("host", CfgHost.Text.Trim());
+        Int("tx_gap", CfgTxGap.Value);
+        Int("baud", CfgBaud.Value);
+        Int("midi_pin", CfgMidiPin.Value);
+
+        int mode = _bridge is BleBridge ? ModeBle : _bridge is HttpBridge ? ModeWifi : ModeUsb;
+        string? warn = mode == ModeBle && !CfgBle.IsOn ? "Du schaltest Bluetooth aus – die App ist gerade per Bluetooth verbunden. Danach erreichst du die Bridge nur noch per WLAN."
+            : mode == ModeWifi && !CfgWifi.IsOn ? "Du schaltest WLAN aus – die App ist gerade per WLAN verbunden. Danach erreichst du die Bridge nur noch per Bluetooth."
+            : mode == ModeWifi && ch.Any(kv => kv.Key is "ssid" or "pass" or "host" or "ap" or "ap_ssid" or "ap_pass") ? "Du änderst WLAN-Einstellungen, während die App per WLAN verbunden ist. Danach musst du die Bridge eventuell unter einer anderen Adresse neu verbinden."
+            : null;
+        if (ch.Count == 0) { if (!await ConfirmAsync("Bridge-Einstellungen", "Nichts geändert. Bridge trotzdem neu starten?", "Neu starten")) return; }
+        else
+        {
+            string list = string.Join("\n", ch.Select(kv => "• " + kv.Key + (kv.Key.Contains("pass") ? (kv.Value == "" ? " (gelöscht)" : " (neu)") : " = " + kv.Value)));
+            if (!await ConfirmAsync("Bridge-Einstellungen speichern", $"Diese Einstellungen werden gespeichert, danach startet die Bridge neu:\n\n{list}" + (warn != null ? "\n\n⚠ " + warn : ""), "Speichern")) return;
+            try { await _bridge!.SetConfigAsync(ch); }
+            catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error, "Bridge hat Einstellungen abgelehnt"); await ReloadCfgQuiet(); return; }
+        }
+        await RestartBridgeAsync();
+    }
+
+    private async Task ReloadCfgQuiet()
+    {
+        try { _cfg = await _bridge!.GetConfigAsync(); } catch { }
+    }
+
+    private async void CfgRestart_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await EnsureBridgeAsync()) return;
+        await RestartBridgeAsync();
+    }
+
+    private async Task RestartBridgeAsync()
+    {
+        try { await _bridge!.RestartAsync(); }
+        catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error, "Neustart"); return; }
+        _bridge?.Dispose();
+        _bridge = null;
+        _cfg = null;
+        CfgPanel.Visibility = Visibility.Collapsed;
+        UpdateSceneButtons();
+        ConnStatus.Text = "Bridge startet neu …";
+        await Task.Delay(ConnMode.SelectedIndex == ModeWifi ? 8000 : 4000);
+        if (await TryConnectAsync(true)) ShowInfo("Einstellungen gespeichert, Bridge neu gestartet und wieder verbunden.", InfoBarSeverity.Success);
+        else ShowInfo("Die Bridge ist neu gestartet. Automatisch wiederverbinden hat nicht geklappt – bitte Verbindungsart/Adresse prüfen und „Verbinden“ drücken.", InfoBarSeverity.Warning);
     }
 
     // ===================== live control (MIDI) =====================

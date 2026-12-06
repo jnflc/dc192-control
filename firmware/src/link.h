@@ -15,7 +15,7 @@ extern volatile uint16_t g_txPos;
 
 typedef void (*LinkEventFn)(const char* ev, int a, int b);
 
-void linkBegin();
+void linkBegin(uint32_t baud);
 void linkPoll();
 void linkFeed(const char* s, size_t n);  // test hook: inject received characters
 void linkResetReceive();

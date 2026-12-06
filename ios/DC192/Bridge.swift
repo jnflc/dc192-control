@@ -13,84 +13,80 @@ struct BridgeStatus: Decodable {
     var wifi: String = ""
     var ip: String = ""
     var ssid: String = ""
+    // firmware 3+
+    var board: String?
+    var host: String?
+    var ble: String?
+    var ble_name: String?
+
+    var wifiText: String {
+        switch wifi {
+        case "off": return "aus"
+        case "ap": return "eigenes Netz \(ssid) (\(ip))"
+        case "sta": return "\(ssid) (\(ip)\(host.map { ", \($0).local" } ?? ""))"
+        case "connecting": return "verbinde mit \(ssid) …"
+        default: return "\(wifi) \(ssid) \(ip)"
+        }
+    }
+}
+
+/// All bridge settings (firmware 3+), see firmware/src/config.cpp.
+struct BridgeConfig: Decodable {
+    var board: String
+    var host: String
+    var ble_name: String
+    var wifi: Int
+    var ble: Int
+    var ssid: String
+    var pass_set: Bool
+    var ap: Int
+    var ap_ssid: String
+    var ap_pass_set: Bool
+    var tx_gap: Int
+    var baud: Int
+    var midi_pin: Int
+    var midi_pin_default: Int
 }
 
 enum BridgeError: LocalizedError {
     case http(String)
     case badImage(Int)
     case aborted
+    case rejected([String])
+    case oldFirmware
+    case ble(String)
+    case timeout(String)
 
     var errorDescription: String? {
         switch self {
         case .http(let s): return "Bridge: \(s)"
         case .badImage(let n): return "Falsche Abbildgröße (\(n) Byte)"
         case .aborted: return "Senden abgebrochen"
+        case .rejected(let e): return e.joined(separator: "\n")
+        case .oldFirmware: return "Die Firmware der Bridge ist zu alt für Einstellungen (Version 3 nötig)."
+        case .ble(let s): return s
+        case .timeout(let c): return "Bridge antwortet nicht auf „\(c)“."
         }
     }
 }
 
-/// HTTP client for the ESP32-S3 bridge (firmware v2).
-struct BridgeClient {
-    var host: String
+/// Connection to the bridge, over WLAN (HTTP) or Bluetooth LE (line protocol).
+protocol BridgeTransport {
+    func status() async throws -> BridgeStatus
+    func resetReceive() async throws
+    func getImage() async throws -> [UInt8]
+    func putImage(_ bytes: [UInt8]) async throws
+    /// nil = the pause configured in the bridge
+    func startSend(gapMs: Int?) async throws
+    func abort() async throws
+    func midi(_ bytes: [UInt8]) async throws
+    func getConfig() async throws -> BridgeConfig
+    /// Stores settings; throws `.rejected` with the bridge's messages.
+    func setConfig(_ values: [(String, String)]) async throws
+    func restart() async throws
+}
 
-    private var base: URL {
-        var h = host.trimmingCharacters(in: .whitespaces)
-        if !h.hasPrefix("http") { h = "http://" + h }
-        return URL(string: h.hasSuffix("/") ? h : h + "/")!
-    }
-
-    private static let session: URLSession = {
-        let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 15
-        c.waitsForConnectivity = false
-        return URLSession(configuration: c)
-    }()
-
-    private func request(_ path: String, method: String = "GET", body: Data? = nil, contentType: String? = nil) async throws -> Data {
-        guard let url = URL(string: base.absoluteString + path) else { throw BridgeError.http("Ungültige Adresse") }
-        var r = URLRequest(url: url)
-        r.httpMethod = method
-        r.httpBody = body
-        if let ct = contentType { r.setValue(ct, forHTTPHeaderField: "Content-Type") }
-        let (data, resp) = try await BridgeClient.session.data(for: r)
-        if let h = resp as? HTTPURLResponse, !(200..<300).contains(h.statusCode) {
-            throw BridgeError.http(String(data: data, encoding: .utf8) ?? "HTTP \(h.statusCode)")
-        }
-        return data
-    }
-
-    func status() async throws -> BridgeStatus {
-        try JSONDecoder().decode(BridgeStatus.self, from: try await request("api/status"))
-    }
-
-    func resetReceive() async throws { _ = try await request("api/receive", method: "POST") }
-
-    func getImage() async throws -> [UInt8] {
-        let d = try await request("api/image")
-        guard d.count == Dc192Image.size else { throw BridgeError.badImage(d.count) }
-        return [UInt8](d)
-    }
-
-    func putImage(_ bytes: [UInt8]) async throws {
-        _ = try await request("api/image", method: "PUT", body: Data(bytes), contentType: "application/octet-stream")
-    }
-
-    func startSend(gapMs: Int = 50) async throws { _ = try await request("api/send?gap=\(gapMs)", method: "POST") }
-    func abort() async throws { _ = try await request("api/abort", method: "POST") }
-
-    func midi(_ bytes: [UInt8]) async throws {
-        let hex = bytes.map { String(format: "%02X", $0) }.joined()
-        _ = try await request("api/midi", method: "POST", body: Data(hex.utf8), contentType: "text/plain")
-    }
-
-    func setWifi(ssid: String, password: String) async throws {
-        var c = URLComponents()
-        c.queryItems = [URLQueryItem(name: "ssid", value: ssid), URLQueryItem(name: "pass", value: password)]
-        let body = Data((c.percentEncodedQuery ?? "").utf8)
-        do { _ = try await request("api/wifi", method: "POST", body: body, contentType: "application/x-www-form-urlencoded") }
-        catch { /* the bridge restarts right after answering */ }
-    }
-
+extension BridgeTransport {
     /// Waits for the console dump (user holds SCENE 7+8 in "rEAd" mode) and returns the image.
     func receiveFromConsole(progress: @escaping (String, Double) -> Void) async throws -> [UInt8] {
         var last = -1
@@ -112,7 +108,7 @@ struct BridgeClient {
     func sendToConsole(_ bytes: [UInt8], progress: @escaping (String, Double) -> Void) async throws {
         progress("Lade Abbild in die Bridge …", 0)
         try await putImage(bytes)
-        try await startSend()
+        try await startSend(gapMs: nil)
         do {
             while true {
                 try await Task.sleep(nanoseconds: 500_000_000)
@@ -125,6 +121,92 @@ struct BridgeClient {
             try? await abort()
             throw CancellationError()
         }
+    }
+}
+
+/// HTTP client for the bridge (WLAN).
+struct BridgeClient: BridgeTransport {
+    var host: String
+
+    private var base: URL {
+        var h = host.trimmingCharacters(in: .whitespaces)
+        if !h.hasPrefix("http") { h = "http://" + h }
+        return URL(string: h.hasSuffix("/") ? h : h + "/") ?? URL(string: "http://dc192.local/")!
+    }
+
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 15
+        c.waitsForConnectivity = false
+        return URLSession(configuration: c)
+    }()
+
+    private func request(_ path: String, method: String = "GET", body: Data? = nil, contentType: String? = nil, allowError: Bool = false) async throws -> Data {
+        guard let url = URL(string: base.absoluteString + path) else { throw BridgeError.http("Ungültige Adresse") }
+        var r = URLRequest(url: url)
+        r.httpMethod = method
+        r.httpBody = body
+        if let ct = contentType { r.setValue(ct, forHTTPHeaderField: "Content-Type") }
+        let (data, resp) = try await BridgeClient.session.data(for: r)
+        if !allowError, let h = resp as? HTTPURLResponse, !(200..<300).contains(h.statusCode) {
+            if h.statusCode == 404 && path.hasPrefix("api/config") { throw BridgeError.oldFirmware }
+            throw BridgeError.http(String(data: data, encoding: .utf8) ?? "HTTP \(h.statusCode)")
+        }
+        return data
+    }
+
+    private static func form(_ values: [(String, String)]) -> Data {
+        var c = URLComponents()
+        c.queryItems = values.map { URLQueryItem(name: $0.0, value: $0.1) }
+        // URLComponents leaves '+' alone, but form decoding treats it as a space.
+        return Data((c.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B").utf8)
+    }
+
+    func status() async throws -> BridgeStatus {
+        try JSONDecoder().decode(BridgeStatus.self, from: try await request("api/status"))
+    }
+
+    func resetReceive() async throws { _ = try await request("api/receive", method: "POST") }
+
+    func getImage() async throws -> [UInt8] {
+        let d = try await request("api/image")
+        guard d.count == Dc192Image.size else { throw BridgeError.badImage(d.count) }
+        return [UInt8](d)
+    }
+
+    func putImage(_ bytes: [UInt8]) async throws {
+        _ = try await request("api/image", method: "PUT", body: Data(bytes), contentType: "application/octet-stream")
+    }
+
+    func startSend(gapMs: Int?) async throws {
+        _ = try await request(gapMs.map { "api/send?gap=\($0)" } ?? "api/send", method: "POST")
+    }
+
+    func abort() async throws { _ = try await request("api/abort", method: "POST") }
+
+    func midi(_ bytes: [UInt8]) async throws {
+        let hex = bytes.map { String(format: "%02X", $0) }.joined()
+        _ = try await request("api/midi", method: "POST", body: Data(hex.utf8), contentType: "text/plain")
+    }
+
+    func getConfig() async throws -> BridgeConfig {
+        try JSONDecoder().decode(BridgeConfig.self, from: try await request("api/config"))
+    }
+
+    private struct SetResult: Decodable { var ok: Bool; var errors: [String] }
+
+    func setConfig(_ values: [(String, String)]) async throws {
+        let d = try await request("api/config", method: "POST", body: BridgeClient.form(values),
+                                  contentType: "application/x-www-form-urlencoded", allowError: true)
+        guard let r = try? JSONDecoder().decode(SetResult.self, from: d) else {
+            throw BridgeError.http(String(data: d, encoding: .utf8) ?? "unerwartete Antwort")
+        }
+        if !r.ok { throw BridgeError.rejected(r.errors) }
+    }
+
+    func restart() async throws {
+        do { _ = try await request("api/restart", method: "POST") }
+        catch { /* the bridge may restart before answering */ }
     }
 }
 
