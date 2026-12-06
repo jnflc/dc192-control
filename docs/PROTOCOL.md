@@ -13,7 +13,7 @@ Die USB-A-Buchse vorne ist mechanisch USB, elektrisch aber eine **RS-485-Leitung
 | 3 D+ | RS-485 **A** |
 | 4 GND | Masse |
 
-- **37 500 Baud, 8N1**, Halbduplex, ASCII-Text
+- **37 500 Baud, 8N1** (so am Pult gemessen; die Hersteller-Software nutzt nominell 38 400 Baud 8N2, siehe Abschnitt 1a), Halbduplex, ASCII-Text
 - Ruhepegel: das Pult zieht beide Leitungen auf ca. 3,1 V hoch, solange es selbst nicht sendet. Sendet es, liegt D+ bei ≥ 3,1 V und D− bei ca. 1,3 V.
 - Ein USB-Stick oder USB-Gerät wird **nicht** erkannt („Fail“). Das Originalzubehör (Botex „USB MEM stick“ / ULink) ist ein RS-485-Speicher.
 
@@ -42,6 +42,17 @@ Ein kompletter Durchlauf umfasst 142 355 Zeichen, also rund 38 s reine Leitungsz
 4. Pult aus- und wieder einschalten.
 
 Pausen zwischen den Paketen werden toleriert; getestet mit bis zu 200 ms. Die Bridge sendet mit 50 ms Pause.
+
+## 1a. Original-Zubehör: ULink-Kabel und USave (Analyse 2026-12-07)
+
+Quelle: ADJ-Installationspaket `dmxoperator192_setup_rev1.zip` (Programm `Operator192.exe`, 2006, C++/MFC). Ausgewertet wurden nur die Strings und das Disassembly, das Programm wurde nicht gestartet.
+
+- **ULink** ist ein FTDI-USB-Seriell-Kabel mit RS-485-Ausgang. Im EEPROM steht die Gerätebeschreibung `ncw_usb_dmx`. Die Software öffnet es per D2XX (`FT_OpenEx` mit dieser Beschreibung).
+- Einstellungen für die Pult-Übertragung: **38 400 Baud, 8 Datenbits, 2 Stoppbits, keine Parität, keine Flusskontrolle**, Timeouts 500/3000 ms. Am Pult gemessene 37 500 Baud liegen 2,4 % daneben, beides funktioniert.
+- **USave interpretiert die Daten nicht.** Empfangen: in 256-Byte-Blöcken lesen und unverändert in die Datei schreiben. Senden: die Datei unverändert in 510-Byte-Blöcken schreiben, **ohne Pausen**. Eine USave-Datei ist also der rohe ASCII-Paketstrom (wie `captures/dump_raw_stream.txt`), kein 64-KiB-Abbild.
+- **UStick** (`ncw_dmx20`) ist ein eigener FTDI-FT245-Speicherstick mit Dateien FL01…FL08. Er wird mit anderen Befehlen bei 1 MBaud angesprochen, die hier nicht weiter untersucht sind.
+- `X_Rainbow.exe` im selben Paket gehört zu einer LED-Lampen-Steuerung und hat mit dem Pult nichts zu tun.
+- Folgerung: Ein handelsüblicher FTDI-USB-RS-485-Adapter (38 400 8N2 oder 37 500 8N1) ersetzt das ULink-Kabel, wenn die PC-Software den Paketstrom selbst erzeugt bzw. aufzeichnet.
 
 ## 2. Speicherbild (64 KiB)
 
