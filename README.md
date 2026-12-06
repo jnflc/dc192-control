@@ -9,6 +9,7 @@ Szenen-Editor und Fernsteuerung für das DMX-Pult **Botex DC-192**. Es gibt eine
 ```
 
 - **Szenen lesen, bearbeiten und zurückschreiben:** alle 30 Bänke × 8 Szenen × 192 Kanäle, über die vordere Buchse des Pults. Die ist in Wahrheit RS-485 und kein USB, siehe [docs/PROTOCOL.md](docs/PROTOCOL.md).
+- **Farbwahl:** pro Gerät einen Lampentyp wählen (RGB, RGBW, Dimmer + RGB + Strobe … oder eigene Belegung wie `DRGBS`), dann Farbe per Schnellwahl oder Farbrad setzen. Es gibt auch eine Farbe für alle Geräte auf einmal. Die Lampentypen speichert nur die App.
 - **Live-Steuerung per MIDI:** Bank, Szene, Chase, Audio, Auto, Blackout. Dazu ein MIDI-Monitor für die USB-MIDI-Buchse hinten.
 - **Sicherungen** als `.bin`-Dateien im Rohformat des Pults (64 KiB).
 
@@ -63,11 +64,12 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | Pult-Speicher lesen und schreiben über die vordere Buchse | **am Pult bestätigt** (mit der Vorgänger-Firmware, „reCe“ → „101“) |
 | Firmware v2: Datenstrom vom Pult in ein Abbild umsetzen | bitgenau geprüft, mit dem aufgezeichneten echten Pult-Datenstrom (`FEED`) |
 | Firmware v2: Abbild per USB hochladen und zurücklesen | geprüft, Daten identisch |
-| Firmware v2: Lesen/Schreiben direkt am Pult | **noch nicht getestet**. Das Sendeformat ist identisch zur bestätigten Version, die Paketpause beträgt jetzt 50 ms |
 | WLAN/HTTP der Bridge | Access-Point-Start geprüft, HTTP-Zugriff im Heimnetz noch nicht getestet |
 | Windows-App | Szenen-Editor mit echten Pult-Daten, USB-Verbindung, alle Seiten geprüft |
 | iOS-App | baut in GitHub Actions, nicht auf einem Gerät getestet |
 | MIDI-Ausgang (App → Pult) | nicht getestet |
 | Chase-Format, Fade/Speed | nicht entschlüsselt, Chases nur Anzeige |
+| Pult lesen/schreiben mit Firmware v2 | **am Pult bestätigt** (Rückmeldung 2026-12-06) |
+| Farbwahl | Windows geprüft (Anzeige, Farbrad); iOS nur gebaut |
 
 **Erster Test mit Firmware v2:** Pult lesen, dann dasselbe Abbild zurückschreiben, siehe „Bedienung in Kürze“. Falls das Schreiben abbricht, mit größerer Pause senden: `python tools/dc192_link.py COM6 write datei.bin` verwendet 50 ms, der serielle Befehl `SEND 200` 200 ms.

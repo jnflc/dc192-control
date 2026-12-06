@@ -80,6 +80,7 @@
                             <StackPanel x:Name="SceneButtons" Orientation="Horizontal" Spacing="6" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
+                            <Button x:Name="AllColorButton" Content="Farbe für alle Geräte" />
                             <Button Content="Kopieren" Click="Copy_Click" />
                             <Button x:Name="PasteButton" Content="Einfügen" Click="Paste_Click" IsEnabled="False" />
                             <Button Content="Alle auf 0" Click="Zero_Click" />
@@ -87,7 +88,7 @@
                     </Grid>
 
                     <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
-                        <VariableSizedWrapGrid x:Name="FixturePanel" Orientation="Horizontal" ItemWidth="540" ItemHeight="312" Margin="0,0,0,12" />
+                        <VariableSizedWrapGrid x:Name="FixturePanel" Orientation="Horizontal" ItemWidth="540" ItemHeight="350" Margin="0,0,0,12" />
                     </ScrollViewer>
                 </Grid>
 

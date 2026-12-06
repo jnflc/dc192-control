@@ -24,6 +24,8 @@ public sealed class AppSettings
     public string Host { get; set; } = "dc192.local";
     public string MidiOut { get; set; } = "";
     public int MidiChannel { get; set; } = 1;
+    /// <summary>Channel layout code per fixture slot (see FixtureProfile).</summary>
+    public List<string> Profiles { get; set; } = new();
 
     public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DC192Control");
     private static string FilePath => Path.Combine(Dir, "settings.json");
@@ -53,6 +55,10 @@ public sealed partial class MainWindow : Window
     private readonly Slider[] _sliders = new Slider[Dc192Image.Channels];
     private readonly TextBlock[] _values = new TextBlock[Dc192Image.Channels];
     private readonly ToggleButton[] _sceneButtons = new ToggleButton[Dc192Image.ScenesPerBank];
+    private readonly ChannelRole[][] _roles = new ChannelRole[Dc192Image.Fixtures][];
+    private readonly TextBlock[] _roleLabels = new TextBlock[Dc192Image.Channels];
+    private readonly Border[] _swatches = new Border[Dc192Image.Fixtures];
+    private readonly Button[] _colorButtons = new Button[Dc192Image.Fixtures];
     private bool _updating;
     private readonly DispatcherQueueTimer _autosave;
     private List<MidiPortInfo> _midiOuts = new(), _midiIns = new();
@@ -143,35 +149,214 @@ public sealed partial class MainWindow : Window
                 };
                 ToolTipService.SetToolTip(sl, $"Gerät {f + 1}, Kanal {c + 1} (DMX {ch + 1})");
                 sl.ValueChanged += Slider_ValueChanged;
+                var lbl = new TextBlock { Text = $"{c + 1}", FontSize = 11, Opacity = 0.6, HorizontalAlignment = HorizontalAlignment.Center };
                 sp.Children.Add(val);
                 sp.Children.Add(sl);
-                sp.Children.Add(new TextBlock { Text = $"{c + 1}", FontSize = 11, Opacity = 0.6, HorizontalAlignment = HorizontalAlignment.Center });
+                sp.Children.Add(lbl);
                 Grid.SetColumn(sp, c);
                 grid.Children.Add(sp);
                 _sliders[ch] = sl;
                 _values[ch] = val;
+                _roleLabels[ch] = lbl;
             }
-            var head = new Grid();
-            head.Children.Add(new TextBlock { Text = $"Gerät {f + 1}", FontWeight = FontWeights.SemiBold });
-            var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
             int fx = f;
-            var full = new HyperlinkButton { Content = "Voll", Padding = new Thickness(4, 0, 4, 0), FontSize = 12 };
+            _roles[f] = FixtureProfile.Parse(ProfileCode(f));
+
+            // row 1: title + colour button
+            var head = new Grid { ColumnSpacing = 8 };
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.Children.Add(new TextBlock { Text = $"Gerät {f + 1}", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            var dmx = new TextBlock { Text = $"DMX {f * 16 + 1}–{f * 16 + 16}", FontSize = 12, Opacity = 0.6, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(dmx, 1);
+            head.Children.Add(dmx);
+            var swatch = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), BorderBrush = stroke };
+            var colorContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            colorContent.Children.Add(swatch);
+            colorContent.Children.Add(new TextBlock { Text = "Farbe", VerticalAlignment = VerticalAlignment.Center });
+            var colorBtn = new Button { Content = colorContent, Padding = new Thickness(8, 4, 10, 4) };
+            colorBtn.Flyout = MakeColorFlyout(() => FixtureColor(fx), col => ApplyColor(new[] { fx }, col));
+            Grid.SetColumn(colorBtn, 2);
+            head.Children.Add(colorBtn);
+            _swatches[f] = swatch;
+            _colorButtons[f] = colorBtn;
+
+            // row 2: lamp profile + Voll/Null
+            var prof = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            var profBox = new ComboBox { Width = 210, PlaceholderText = "Lampentyp" };
+            foreach (var p in FixtureProfile.Presets) profBox.Items.Add(p.Name);
+            profBox.Items.Add("Eigene Belegung");
+            var codeBox = new TextBox { Width = 110, PlaceholderText = "z. B. DRGBS", Text = ProfileCode(f) };
+            ToolTipService.SetToolTip(codeBox, "Kanalbelegung ab Kanal 1: R G B W A(mber) U(V) D(immer) S(trobe), - = sonstiges");
+            profBox.SelectedItem = FixtureProfile.PresetName(ProfileCode(f));
+            profBox.SelectionChanged += (_, _) =>
+            {
+                var preset = FixtureProfile.Presets.FirstOrDefault(p => p.Name == profBox.SelectedItem as string);
+                if (preset.Name == null) { codeBox.Focus(FocusState.Programmatic); return; }
+                codeBox.Text = preset.Code;
+                SetProfile(fx, preset.Code);
+            };
+            void commitCode()
+            {
+                var code = FixtureProfile.Normalize(codeBox.Text);
+                codeBox.Text = code;
+                SetProfile(fx, code);
+                var name = FixtureProfile.PresetName(code);
+                if (profBox.SelectedItem as string != name) profBox.SelectedItem = name;
+            }
+            codeBox.LostFocus += (_, _) => commitCode();
+            codeBox.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) commitCode(); };
+            prof.Children.Add(profBox);
+            prof.Children.Add(codeBox);
+            var full = new HyperlinkButton { Content = "Voll", Padding = new Thickness(4, 0, 4, 0), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
             full.Click += (_, _) => SetFixture(fx, 255);
-            var zero = new HyperlinkButton { Content = "Null", Padding = new Thickness(4, 0, 4, 0), FontSize = 12 };
+            var zero = new HyperlinkButton { Content = "Null", Padding = new Thickness(4, 0, 4, 0), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
             zero.Click += (_, _) => SetFixture(fx, 0);
-            btns.Children.Add(full);
-            btns.Children.Add(zero);
-            head.Children.Add(btns);
-            var panel = new StackPanel { Spacing = 6 };
+            prof.Children.Add(full);
+            prof.Children.Add(zero);
+
+            var panel = new StackPanel { Spacing = 8 };
             panel.Children.Add(head);
-            panel.Children.Add(new TextBlock { Text = $"DMX {f * 16 + 1}–{f * 16 + 16}", FontSize = 12, Opacity = 0.6 });
+            panel.Children.Add(prof);
             panel.Children.Add(grid);
             FixturePanel.Children.Add(new Border
             {
                 Child = panel, Background = card, BorderBrush = stroke, BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 10, 10)
             });
+            UpdateRoleLabels(f);
         }
+        AllColorButton.Flyout = MakeColorFlyout(
+            () => Enumerable.Range(0, Dc192Image.Fixtures).Where(i => FixtureProfile.HasColor(_roles[i])).Select(FixtureColor).FirstOrDefault(Colors.White),
+            col =>
+            {
+                var targets = Enumerable.Range(0, Dc192Image.Fixtures).Where(i => FixtureProfile.HasColor(_roles[i])).ToArray();
+                if (targets.Length == 0) ShowInfo("Noch kein Gerät hat einen Lampentyp mit Farbkanälen (z. B. RGB). Wähle ihn oben in der Gerätekarte.", InfoBarSeverity.Warning);
+                else ApplyColor(targets, col);
+            });
+    }
+
+    // ===================== colours / lamp profiles =====================
+    private string ProfileCode(int f) => f < _settings.Profiles.Count ? FixtureProfile.Normalize(_settings.Profiles[f]) : "";
+
+    private void SetProfile(int f, string code)
+    {
+        while (_settings.Profiles.Count < Dc192Image.Fixtures) _settings.Profiles.Add("");
+        if (_settings.Profiles[f] == code && _roles[f] != null) { UpdateRoleLabels(f); return; }
+        _settings.Profiles[f] = code;
+        _settings.Save();
+        _roles[f] = FixtureProfile.Parse(code);
+        UpdateRoleLabels(f);
+        UpdateSwatch(f);
+    }
+
+    private static SolidColorBrush RoleBrush(ChannelRole r) => new(r switch
+    {
+        ChannelRole.Red => Windows.UI.Color.FromArgb(255, 255, 80, 80),
+        ChannelRole.Green => Windows.UI.Color.FromArgb(255, 80, 210, 100),
+        ChannelRole.Blue => Windows.UI.Color.FromArgb(255, 90, 140, 255),
+        ChannelRole.White => Windows.UI.Color.FromArgb(255, 240, 240, 240),
+        ChannelRole.Amber => Windows.UI.Color.FromArgb(255, 255, 176, 0),
+        ChannelRole.UV => Windows.UI.Color.FromArgb(255, 170, 110, 255),
+        _ => Windows.UI.Color.FromArgb(255, 200, 200, 200)
+    });
+
+    private void UpdateRoleLabels(int f)
+    {
+        for (int c = 0; c < Dc192Image.ChannelsPerFixture; c++)
+        {
+            var role = _roles[f][c];
+            var lbl = _roleLabels[f * 16 + c];
+            if (role == ChannelRole.None)
+            {
+                lbl.Text = $"{c + 1}";
+                lbl.Opacity = 0.6;
+                lbl.FontWeight = FontWeights.Normal;
+                lbl.ClearValue(TextBlock.ForegroundProperty);
+            }
+            else
+            {
+                lbl.Text = FixtureProfile.Label(role);
+                lbl.Opacity = 1;
+                lbl.FontWeight = FontWeights.SemiBold;
+                lbl.Foreground = RoleBrush(role);
+            }
+            ToolTipService.SetToolTip(_sliders[f * 16 + c],
+                $"Gerät {f + 1}, Kanal {c + 1} (DMX {f * 16 + c + 1}){(role == ChannelRole.None ? "" : " · " + FixtureProfile.LongName(role))}");
+        }
+        bool color = FixtureProfile.HasColor(_roles[f]);
+        _colorButtons[f].IsEnabled = color;
+        ToolTipService.SetToolTip(_colorButtons[f], color ? "Farbe wählen" : "Erst einen Lampentyp mit R, G und B wählen");
+    }
+
+    private Windows.UI.Color FixtureColor(int f)
+    {
+        var (r, g, b) = FixtureProfile.GetColor(_img.GetScene(SceneIdx), f, _roles[f]);
+        return Windows.UI.Color.FromArgb(255, r, g, b);
+    }
+
+    private void UpdateSwatch(int f)
+    {
+        if (_swatches[f] == null) return;
+        if (!FixtureProfile.HasColor(_roles[f])) { _swatches[f].Background = new SolidColorBrush(Colors.Transparent); return; }
+        var scene = _img.GetScene(SceneIdx);
+        var (r, g, b) = FixtureProfile.GetColor(scene, f, _roles[f]);
+        double d = FixtureProfile.GetDimmer(scene, f, _roles[f]);
+        _swatches[f].Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, (byte)(r * d), (byte)(g * d), (byte)(b * d)));
+    }
+
+    private void ApplyColor(int[] fixtures, Windows.UI.Color col)
+    {
+        var v = _img.GetScene(SceneIdx);
+        foreach (var f in fixtures) FixtureProfile.ApplyColor(v, f, _roles[f], col.R, col.G, col.B);
+        _img.SetScene(SceneIdx, v);
+        LoadScene();
+    }
+
+    private static readonly (string Name, Windows.UI.Color Color)[] QuickColors =
+    {
+        ("Rot", Windows.UI.Color.FromArgb(255, 255, 0, 0)), ("Orange", Windows.UI.Color.FromArgb(255, 255, 100, 0)),
+        ("Gelb", Windows.UI.Color.FromArgb(255, 255, 200, 0)), ("Grün", Windows.UI.Color.FromArgb(255, 0, 255, 0)),
+        ("Cyan", Windows.UI.Color.FromArgb(255, 0, 255, 255)), ("Blau", Windows.UI.Color.FromArgb(255, 0, 0, 255)),
+        ("Lila", Windows.UI.Color.FromArgb(255, 140, 0, 255)), ("Magenta", Windows.UI.Color.FromArgb(255, 255, 0, 200)),
+        ("Pink", Windows.UI.Color.FromArgb(255, 255, 80, 140)), ("Warmweiß", Windows.UI.Color.FromArgb(255, 255, 190, 120)),
+        ("Weiß", Windows.UI.Color.FromArgb(255, 255, 255, 255)), ("Aus", Windows.UI.Color.FromArgb(255, 0, 0, 0)),
+    };
+
+    private Flyout MakeColorFlyout(Func<Windows.UI.Color> current, Action<Windows.UI.Color> apply)
+    {
+        bool suppress = false;
+        var picker = new ColorPicker
+        {
+            IsAlphaEnabled = false, IsMoreButtonVisible = false, ColorSpectrumShape = ColorSpectrumShape.Ring,
+            IsColorSliderVisible = true, IsColorChannelTextInputVisible = false, IsHexInputVisible = true
+        };
+        picker.ColorChanged += (_, e) => { if (!suppress) apply(e.NewColor); };
+        var quick = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, MaximumRowsOrColumns = 6, ItemWidth = 46, ItemHeight = 40 };
+        foreach (var (name, color) in QuickColors)
+        {
+            var b = new Button
+            {
+                Width = 40, Height = 34, Padding = new Thickness(0), CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(color), BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(80, 128, 128, 128))
+            };
+            ToolTipService.SetToolTip(b, name);
+            b.Click += (_, _) => { suppress = true; picker.Color = color; suppress = false; apply(color); };
+            quick.Children.Add(b);
+        }
+        var body = new StackPanel { Spacing = 12 };
+        body.Children.Add(new TextBlock { Text = "Schnellwahl", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        body.Children.Add(quick);
+        body.Children.Add(picker);
+        body.Children.Add(new TextBlock
+        {
+            Text = "Mit Weißkanal wird der Weißanteil auf W gelegt. Ein Dimmer auf 0 wird auf voll gesetzt.",
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.7, MaxWidth = 300
+        });
+        var fl = new Flyout { Content = body };
+        fl.Opening += (_, _) => { suppress = true; picker.Color = current(); suppress = false; };
+        return fl;
     }
 
     private int SceneIdx => Dc192Image.SceneIndex(_bank, _scene);
@@ -182,6 +367,7 @@ public sealed partial class MainWindow : Window
         var v = _img.GetScene(SceneIdx);
         for (int i = 0; i < Dc192Image.Channels; i++) { _sliders[i].Value = v[i]; _values[i].Text = v[i].ToString(); }
         _updating = false;
+        for (int f = 0; f < Dc192Image.Fixtures; f++) UpdateSwatch(f);
         UpdateSceneButtons();
     }
 
@@ -205,6 +391,7 @@ public sealed partial class MainWindow : Window
         if (_updating) return;
         bool wasRecorded = _img.IsRecorded(SceneIdx);
         _img.SetChannel(SceneIdx, ch, (byte)e.NewValue);
+        UpdateSwatch(ch / Dc192Image.ChannelsPerFixture);
         if (!wasRecorded) UpdateSceneButtons();
     }
 

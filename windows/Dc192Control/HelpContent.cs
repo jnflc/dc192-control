@@ -15,6 +15,13 @@ SZENEN BEARBEITEN
 • Die App speichert den aktuellen Stand automatisch. Jedes gelesene Abbild wird zusätzlich unter Dokumente\DC-192 Sicherungen abgelegt.
 • „Speichern“ / „Öffnen“ arbeiten mit .bin-Dateien (genau 65 536 Byte, Rohformat des Pults).
 
+FARBEN
+• Das Pult kennt nur Kanalwerte. Welche Kanäle einer Lampe Rot, Grün, Blau usw. sind, legst du pro Gerät in der App fest: oben in der Gerätekarte den Lampentyp wählen (z. B. „Dimmer + RGB + Strobe“) oder die Belegung als Buchstabenfolge eintragen.
+  Buchstaben ab Kanal 1: R G B W (Weiß) A (Amber) U (UV) D (Dimmer) S (Strobe), „-“ = sonstiger Kanal. Beispiel „DRGBS“ = Kanal 1 Dimmer, 2–4 RGB, 5 Strobe.
+• Danach erscheint „Farbe“: Schnellwahl oder Farbrad. Die App setzt die passenden Kanäle; ein Weißkanal übernimmt den Weißanteil, ein Dimmer auf 0 wird auf voll gestellt.
+• „Farbe für alle Geräte“ färbt alle Geräte mit Farbkanälen in der aktuellen Szene gleich.
+• Die Lampentypen werden nur in der App gespeichert (nicht im Pult).
+
 PULT LESEN (Pult → App)
 1. Schalter MIDI/DMX auf DMX, Pult aus.
 2. FIXTURE 2 + FIXTURE 3 + SCENE 1 gedrückt halten und einschalten → Display „rEAd“.

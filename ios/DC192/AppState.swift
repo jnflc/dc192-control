@@ -11,6 +11,18 @@ final class AppState: ObservableObject {
     @Published var status: BridgeStatus?
     @Published var statusError: String?
     @Published var message: String?
+    /// Lamp channel layout per fixture slot (FixtureProfile code), stored in the app only.
+    @Published var profiles: [String] { didSet { UserDefaults.standard.set(profiles, forKey: "profiles") } }
+
+    func roles(_ fixture: Int) -> [ChannelRole] { FixtureProfile.parse(profiles[fixture]) }
+
+    func applyColor(_ fixtures: [Int], r: UInt8, g: UInt8, b: UInt8) {
+        var s = image.scene(sceneIndex)
+        for f in fixtures { FixtureProfile.apply(&s, fixture: f, roles: roles(f), r: r, g: g, b: b) }
+        image.setScene(sceneIndex, s)
+    }
+
+    var colorFixtures: [Int] { (0..<Dc192Image.fixtures).filter { FixtureProfile.hasColor(roles($0)) } }
 
     // transfer sheet
     @Published var transferTitle = ""
@@ -29,6 +41,9 @@ final class AppState: ObservableObject {
 
     init() {
         host = UserDefaults.standard.string(forKey: "host") ?? "dc192.local"
+        var p = UserDefaults.standard.stringArray(forKey: "profiles") ?? []
+        while p.count < Dc192Image.fixtures { p.append("") }
+        profiles = Array(p.prefix(Dc192Image.fixtures))
         if let d = try? Data(contentsOf: AppState.workingCopy), let img = Dc192Image(bytes: [UInt8](d)) {
             image = img
         } else {

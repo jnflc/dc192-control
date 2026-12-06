@@ -93,6 +93,12 @@ struct ScenesView: View {
                         Text("leer – wird beim Bearbeiten angelegt").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    if let first = state.colorFixtures.first {
+                        let c = FixtureProfile.color(state.image.scene(state.sceneIndex), fixture: first, roles: state.roles(first))
+                        ColorChooser(title: "Farbe für alle", current: Color(red: c.r, green: c.g, blue: c.b)) { r, g, b in
+                            state.applyColor(state.colorFixtures, r: r, g: g, b: b)
+                        }
+                    }
                     Button("Kopieren") { state.clipboard = state.image.scene(state.sceneIndex) }
                     Button("Einfügen") { if let c = state.clipboard { state.image.setScene(state.sceneIndex, c) } }
                         .disabled(state.clipboard == nil)
@@ -142,10 +148,35 @@ struct FixtureCard: View {
     let fixture: Int
 
     var body: some View {
+        let roles = state.roles(fixture)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Gerät \(fixture + 1)").font(.headline)
                 Text("DMX \(fixture * 16 + 1)–\(fixture * 16 + 16)").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if FixtureProfile.hasColor(roles) {
+                    ColorChooser(title: "Farbe", current: currentColor(roles)) { r, g, b in
+                        state.applyColor([fixture], r: r, g: g, b: b)
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(FixtureProfile.presets, id: \.code) { p in
+                        Button(p.name) { state.profiles[fixture] = p.code; codeText = p.code }
+                    }
+                } label: {
+                    Label(FixtureProfile.presetName(state.profiles[fixture]), systemImage: "lightbulb")
+                        .font(.callout)
+                }
+                TextField("z. B. DRGBS", text: $codeText)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .font(.system(.callout, design: .monospaced))
+                    .frame(width: 110)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { commitCode() }
+                    .onChange(of: codeText) { _ in commitCode() }
                 Spacer()
                 Button("Voll") { setAll(255) }.font(.caption)
                 Button("Null") { setAll(0) }.font(.caption)
@@ -160,7 +191,11 @@ struct FixtureCard: View {
                             get: { Double(state.image.channel(state.sceneIndex, ch)) },
                             set: { state.image.setChannel(state.sceneIndex, ch, UInt8(max(0, min(255, $0.rounded())))) }))
                             .frame(width: 22, height: 170)
-                        Text("\(c + 1)").font(.system(size: 10)).foregroundStyle(.secondary)
+                        if roles[c] == .none {
+                            Text("\(c + 1)").font(.system(size: 10)).foregroundStyle(.secondary)
+                        } else {
+                            Text(roles[c].label).font(.system(size: 10, weight: .semibold)).foregroundStyle(roles[c].color)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -168,12 +203,69 @@ struct FixtureCard: View {
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color(uiColor: .secondarySystemBackground)))
+        .onAppear { codeText = state.profiles[fixture] }
+    }
+
+    @State private var codeText = ""
+
+    private func commitCode() {
+        let n = FixtureProfile.normalize(codeText)
+        if n != codeText { codeText = n }
+        if state.profiles[fixture] != n { state.profiles[fixture] = n }
+    }
+
+    private func currentColor(_ roles: [ChannelRole]) -> Color {
+        let c = FixtureProfile.color(state.image.scene(state.sceneIndex), fixture: fixture, roles: roles)
+        return Color(red: c.r, green: c.g, blue: c.b)
     }
 
     private func setAll(_ v: UInt8) {
         var s = state.image.scene(state.sceneIndex)
         for c in 0..<16 { s[fixture * 16 + c] = v }
         state.image.setScene(state.sceneIndex, s)
+    }
+}
+
+/// Swatch button with quick colours and the system colour picker.
+struct ColorChooser: View {
+    let title: String
+    let current: Color
+    let apply: (UInt8, UInt8, UInt8) -> Void
+    @State private var show = false
+
+    var body: some View {
+        Button { show = true } label: {
+            HStack(spacing: 6) {
+                Circle().fill(current).frame(width: 20, height: 20)
+                    .overlay(Circle().stroke(Color.secondary.opacity(0.4)))
+                Text(title)
+            }
+        }
+        .buttonStyle(.bordered)
+        .popover(isPresented: $show) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Schnellwahl").font(.headline)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 8) {
+                    ForEach(FixtureProfile.quickColors, id: \.name) { q in
+                        Button { apply(q.r, q.g, q.b) } label: {
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(Color(red: Double(q.r) / 255, green: Double(q.g) / 255, blue: Double(q.b) / 255))
+                                .frame(height: 36)
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.4)))
+                        }
+                        .accessibilityLabel(q.name)
+                    }
+                }
+                ColorPicker("Eigene Farbe", selection: Binding(
+                    get: { current },
+                    set: { let (r, g, b) = FixtureProfile.rgb(of: $0); apply(r, g, b) }), supportsOpacity: false)
+                Text("Mit Weißkanal wird der Weißanteil auf W gelegt. Ein Dimmer auf 0 wird auf voll gesetzt.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding()
+            .frame(minWidth: 320)
+            .presentationDetents([.medium])
+        }
     }
 }
 
