@@ -42,6 +42,12 @@ cd windows\Dc192Control
 dotnet publish -c Release -r win-x64 -p:Platform=x64 -o ..\..\dist\DC192Control-win-x64
 ```
 
+Fest installieren (Ordner `%LOCALAPPDATA%\Programs\DC192Control` plus Startmenü-Eintrag „DC-192 Control“):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\install-local.ps1
+```
+
 Bei sehr langen Ordnerpfaden scheitert der WinUI-XAML-Compiler ohne Meldung. Dann das Repo per `subst` auf ein Laufwerk legen oder in einen kurzen Pfad klonen.
 
 ## Bedienung in Kürze
