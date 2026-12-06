@@ -72,4 +72,4 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | Pult lesen/schreiben mit Firmware v2 | **am Pult bestätigt** (Rückmeldung 2026-12-06) |
 | Farbwahl | Windows geprüft (Anzeige, Farbrad); iOS nur gebaut |
 
-**Erster Test mit Firmware v2:** Pult lesen, dann dasselbe Abbild zurückschreiben, siehe „Bedienung in Kürze“. Falls das Schreiben abbricht, mit größerer Pause senden: `python tools/dc192_link.py COM6 write datei.bin` verwendet 50 ms, der serielle Befehl `SEND 200` 200 ms.
+Falls das Schreiben einmal abbricht, mit größerer Pause senden: `python tools/dc192_link.py COM6 write datei.bin` verwendet 50 ms, der serielle Befehl `SEND 200` 200 ms.
