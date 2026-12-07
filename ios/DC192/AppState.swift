@@ -34,24 +34,34 @@ final class AppState: ObservableObject {
         appLog.append("\(f.string(from: Date())) \(text.replacingOccurrences(of: "\n", with: " | "))")
         if appLog.count > 300 { appLog.removeFirst(appLog.count - 300) }
     }
-    /// Lamp channel layout per fixture slot (FixtureProfile code), stored in the app only.
-    @Published var profiles: [String] { didSet { UserDefaults.standard.set(profiles, forKey: "profiles") } }
+    /// Devices (name, DMX start address, channel layout), stored in the app only.
+    @Published var devices: [Device] { didSet { Device.save(devices) } }
 
-    func roles(_ fixture: Int) -> [ChannelRole] { FixtureProfile.parse(profiles[fixture]) }
+    var colorDevices: [Device] { devices.filter { FixtureProfile.hasColor($0.roles) } }
 
-    func applyColor(_ fixtures: [Int], r: UInt8, g: UInt8, b: UInt8) {
+    func applyColor(_ devs: [Device], r: UInt8, g: UInt8, b: UInt8) {
         var s = image.scene(sceneIndex)
-        for f in fixtures { FixtureProfile.apply(&s, fixture: f, roles: roles(f), r: r, g: g, b: b) }
+        for d in devs { FixtureProfile.apply(&s, base: d.base, roles: d.roles, r: r, g: g, b: b) }
         image.setScene(sceneIndex, s)
     }
 
-    func applyColor(fixture: Int, segment: [Int], r: UInt8, g: UInt8, b: UInt8) {
+    func applyColor(_ d: Device, segment: [Int], r: UInt8, g: UInt8, b: UInt8) {
         var s = image.scene(sceneIndex)
-        FixtureProfile.apply(&s, fixture: fixture, roles: roles(fixture), segments: [segment], r: r, g: g, b: b)
+        FixtureProfile.apply(&s, base: d.base, roles: d.roles, segments: [segment], r: r, g: g, b: b)
         image.setScene(sceneIndex, s)
     }
 
-    var colorFixtures: [Int] { (0..<Dc192Image.fixtures).filter { FixtureProfile.hasColor(roles($0)) } }
+    func setAll(_ d: Device, _ v: UInt8) {
+        var s = image.scene(sceneIndex)
+        for c in d.base..<min(d.base + d.channels, s.count) { s[c] = v }
+        image.setScene(sceneIndex, s)
+    }
+
+    /// DMX channels (0-based) that belong to no device.
+    var freeChannels: [Int] {
+        let used = Set(devices.flatMap { $0.base..<($0.base + $0.channels) })
+        return (0..<Dc192Image.channels).filter { !used.contains($0) }
+    }
 
     // transfer sheet
     @Published var transferTitle = ""
@@ -74,9 +84,7 @@ final class AppState: ObservableObject {
         // Older installs used WLAN only; new ones start with Bluetooth (ESP32-C3 bridge).
         mode = ConnMode(rawValue: d.string(forKey: "mode") ?? "") ?? (d.string(forKey: "host") != nil ? .wifi : .ble)
         bleDevice = d.string(forKey: "bleDevice")
-        var p = UserDefaults.standard.stringArray(forKey: "profiles") ?? []
-        while p.count < Dc192Image.fixtures { p.append("") }
-        profiles = Array(p.prefix(Dc192Image.fixtures))
+        devices = Device.load(legacyProfiles: d.stringArray(forKey: "profiles"))
         if let d = try? Data(contentsOf: AppState.workingCopy), let img = Dc192Image(bytes: [UInt8](d)) {
             image = img
         } else {

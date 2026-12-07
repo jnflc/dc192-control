@@ -9,9 +9,12 @@ on:
 
 jobs:
   ios:
-    runs-on: macos-15
+    # Xcode 27 / iOS 27 SDK: current system design (Liquid Glass) for tab bar, toolbars and controls.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate project

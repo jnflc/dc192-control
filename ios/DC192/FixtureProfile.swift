@@ -1,8 +1,24 @@
 import SwiftUI
 import UIKit
 
-enum ChannelRole {
-    case none, red, green, blue, white, amber, uv, dimmer, strobe
+enum ChannelRole: String, CaseIterable, Identifiable, Codable {
+    case none = "-", red = "R", green = "G", blue = "B", white = "W", amber = "A", uv = "U", dimmer = "D", strobe = "S"
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .none: return "Allgemein"
+        case .red: return "Rot"
+        case .green: return "Grün"
+        case .blue: return "Blau"
+        case .white: return "Weiß"
+        case .amber: return "Amber"
+        case .uv: return "UV"
+        case .dimmer: return "Helligkeit"
+        case .strobe: return "Strobe"
+        }
+    }
 
     var label: String {
         switch self {
@@ -31,11 +47,12 @@ enum ChannelRole {
     }
 }
 
-/// Lamp channel layout per fixture slot (app-side only; the console knows nothing about colours).
+/// Channel layout of a device (app-side only; the console knows nothing about colours).
 /// Code: one letter per channel from channel 1: R G B W A(mber) U(V) D(immer) S(trobe), "-" = other.
 enum FixtureProfile {
     static let presets: [(name: String, code: String)] = [
         ("Nur Kanäle", ""),
+        ("Dimmer", "D"),
         ("RGB", "RGB"),
         ("RGBW", "RGBW"),
         ("RGBA", "RGBA"),
@@ -58,12 +75,19 @@ enum FixtureProfile {
         String(code.uppercased().compactMap { c -> Character? in
             if c == "." { return "-" }
             return "RGBWAUDS-".contains(c) ? c : nil
-        }.prefix(16))
+        }.prefix(Device.maxChannels))
     }
 
-    static func parse(_ code: String) -> [ChannelRole] {
-        var roles = [ChannelRole](repeating: .none, count: 16)
-        for (i, c) in normalize(code).enumerated() {
+    /// Code for a role list, without trailing "other" channels.
+    static func code(_ roles: [ChannelRole]) -> String {
+        var s = roles.map(\.rawValue).joined()
+        while s.hasSuffix("-") { s.removeLast() }
+        return s
+    }
+
+    static func parse(_ code: String, count: Int = 16) -> [ChannelRole] {
+        var roles = [ChannelRole](repeating: .none, count: count)
+        for (i, c) in normalize(code).enumerated() where i < count {
             switch c {
             case "R": roles[i] = .red
             case "G": roles[i] = .green
@@ -114,15 +138,15 @@ enum FixtureProfile {
         }
     }
 
-    static func apply(_ scene: inout [UInt8], fixture: Int, roles: [ChannelRole], segments segs: [[Int]]? = nil, r: UInt8, g: UInt8, b: UInt8) {
-        let o = fixture * 16
+    /// Sets a colour; `base` = first DMX channel of the device (0-based).
+    static func apply(_ scene: inout [UInt8], base o: Int, roles: [ChannelRole], segments segs: [[Int]]? = nil, r: UInt8, g: UInt8, b: UInt8) {
         for seg in segs ?? segments(roles) {
             var rr = r, gg = g, bb = b, w: UInt8 = 0
             if seg.contains(where: { roles[$0] == .white }) {
                 w = min(r, g, b)
                 rr -= w; gg -= w; bb -= w
             }
-            for c in seg {
+            for c in seg where o + c < scene.count {
                 switch roles[c] {
                 case .red: scene[o + c] = rr
                 case .green: scene[o + c] = gg
@@ -133,15 +157,14 @@ enum FixtureProfile {
                 }
             }
         }
-        for c in 0..<16 where roles[c] == .dimmer && scene[o + c] == 0 { scene[o + c] = 255 }
+        for c in roles.indices where roles[c] == .dimmer && o + c < scene.count && scene[o + c] == 0 { scene[o + c] = 255 }
     }
 
     /// Visible colour of one segment (default: first segment), without dimmer.
-    static func color(_ scene: [UInt8], fixture: Int, roles: [ChannelRole], segment: [Int]? = nil) -> (r: Double, g: Double, b: Double) {
+    static func color(_ scene: [UInt8], base o: Int, roles: [ChannelRole], segment: [Int]? = nil) -> (r: Double, g: Double, b: Double) {
         guard let seg = segment ?? segments(roles).first else { return (0, 0, 0) }
         var r = 0.0, g = 0.0, b = 0.0
-        let o = fixture * 16
-        for c in seg {
+        for c in seg where o + c < scene.count {
             let v = Double(scene[o + c])
             switch roles[c] {
             case .red: r += v
@@ -155,9 +178,9 @@ enum FixtureProfile {
         return (min(r, 255) / 255, min(g, 255) / 255, min(b, 255) / 255)
     }
 
-    static func dimmer(_ scene: [UInt8], fixture: Int, roles: [ChannelRole]) -> Double {
-        guard let i = roles.firstIndex(of: .dimmer) else { return 1 }
-        return Double(scene[fixture * 16 + i]) / 255
+    static func dimmer(_ scene: [UInt8], base: Int, roles: [ChannelRole]) -> Double {
+        guard let i = roles.firstIndex(of: .dimmer), base + i < scene.count else { return 1 }
+        return Double(scene[base + i]) / 255
     }
 
     static func rgb(of color: Color) -> (UInt8, UInt8, UInt8) {

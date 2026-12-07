@@ -16,11 +16,12 @@ struct DC192App: App {
 }
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case scenes = "Szenen", control = "Live-Steuerung", chases = "Chases", connection = "Verbindung", help = "Hilfe"
+    case scenes = "Szenen", devices = "Geräte", control = "Live", chases = "Chases", connection = "Verbindung", help = "Hilfe"
     var id: String { rawValue }
     var icon: String {
         switch self {
-        case .scenes: return "slider.vertical.3"
+        case .scenes: return "square.grid.2x2"
+        case .devices: return "lightbulb.2"
         case .control: return "pianokeys"
         case .chases: return "repeat"
         case .connection: return "antenna.radiowaves.left.and.right"
@@ -32,32 +33,25 @@ enum AppSection: String, CaseIterable, Identifiable {
 struct ContentView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selection: AppSection? = .scenes
+    @SceneStorage("section") private var selection: AppSection = .scenes
 
     var body: some View {
-        NavigationSplitView {
-            List(AppSection.allCases, selection: $selection) { s in
-                Label(s.rawValue, systemImage: s.icon).tag(s)
-            }
-            .navigationTitle("DC-192")
-        } detail: {
-            NavigationStack {
-                switch selection ?? .scenes {
-                case .scenes: ScenesView()
-                case .control: ControlView()
-                case .chases: ChasesView()
-                case .connection: ConnectionView()
-                case .help: HelpView()
-                }
-            }
+        TabView(selection: $selection) {
+            Tab(AppSection.scenes.rawValue, systemImage: AppSection.scenes.icon, value: .scenes) { NavigationStack { ScenesView() } }
+            Tab(AppSection.devices.rawValue, systemImage: AppSection.devices.icon, value: .devices) { NavigationStack { DevicesView() } }
+            Tab(AppSection.control.rawValue, systemImage: AppSection.control.icon, value: .control) { NavigationStack { ControlView() } }
+            Tab(AppSection.chases.rawValue, systemImage: AppSection.chases.icon, value: .chases) { NavigationStack { ChasesView() } }
+            Tab(AppSection.connection.rawValue, systemImage: AppSection.connection.icon, value: .connection) { NavigationStack { ConnectionView() } }
+            Tab(AppSection.help.rawValue, systemImage: AppSection.help.icon, value: .help) { NavigationStack { HelpView() } }
         }
+        .tabViewStyle(.sidebarAdaptable)
         .sheet(isPresented: $state.transferRunning) { TransferSheet().environmentObject(state) }
         .alert("DC-192", isPresented: Binding(get: { state.message != nil }, set: { if !$0 { state.message = nil } })) {
             Button("OK", role: .cancel) { state.message = nil }
         } message: { Text(state.message ?? "") }
         .task { await state.autoConnect() }
         .onAppear { KeyboardDismisser.shared.install() }
-        .onChange(of: scenePhase) { phase in
+        .onChange(of: scenePhase) { _, phase in
             // Coming back from the background: the Bluetooth link is usually gone.
             if phase == .active { if state.mode == .ble { state.startReconnect() } else { Task { await state.refreshStatus() } } }
         }
@@ -71,45 +65,56 @@ struct ScenesView: View {
     @State private var importing = false
     @State private var exporting = false
     @State private var confirmSend = false
+    @State private var editTarget: DeviceEditTarget?
+    @State private var showFree = false
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                // Narrow windows (Split View, Stage Manager, iPhone): rows wrap instead of being cut off.
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .bottom, spacing: 16) { bankPicker; sceneButtons(compact: false); Spacer(minLength: 0) }
-                    VStack(alignment: .leading, spacing: 8) { bankPicker; sceneButtons(compact: false) }
-                    VStack(alignment: .leading, spacing: 8) { bankPicker; sceneButtons(compact: true) }
-                }
-                ViewThatFits(in: .horizontal) {
-                    HStack { sceneTitle; Spacer(minLength: 8); sceneActions }
-                    VStack(alignment: .leading, spacing: 8) { sceneTitle; HStack { sceneActions } }
-                    VStack(alignment: .leading, spacing: 8) {
-                        sceneTitle
-                        allColor
-                        HStack { copyPaste }
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                if state.devices.isEmpty {
+                    ContentUnavailableView {
+                        Label("Noch keine Geräte", systemImage: "lightbulb.2")
+                    } description: {
+                        Text("Lege deine Scheinwerfer mit Namen, DMX-Adresse und Kanalbelegung an. Dann stellst du hier Farbe und Helligkeit ein.")
+                    } actions: {
+                        Button("Gerät hinzufügen") { editTarget = DeviceEditTarget(device: .new(in: state.devices), isNew: true) }
+                            .buttonStyle(.borderedProminent)
+                    }
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16)], alignment: .leading, spacing: 16) {
+                        ForEach(state.devices) { d in
+                            DeviceCard(device: d) { editTarget = DeviceEditTarget(device: d, isNew: false) }
+                        }
                     }
                 }
-                .buttonStyle(.bordered)
-
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
-                    ForEach(0..<Dc192Image.fixtures, id: \.self) { f in FixtureCard(fixture: f) }
-                }
+                freeChannels
             }
             .padding()
         }
-        .keyboardDoneButton()
+        .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("Szenen")
         .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
+            ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button { importing = true } label: { Label("Datei öffnen", systemImage: "folder") }
-                    Button { exporting = true } label: { Label("Datei sichern", systemImage: "square.and.arrow.up") }
-                } label: { Label("Datei", systemImage: "doc") }
-                Button { state.readFromConsole() } label: { Label("Vom Pult lesen", systemImage: "arrow.down.circle") }
-                Button { confirmSend = true } label: { Label("An Pult senden", systemImage: "arrow.up.circle") }
+                    Button("Szene kopieren", systemImage: "doc.on.doc") { state.clipboard = state.image.scene(state.sceneIndex) }
+                    Button("Szene einfügen", systemImage: "doc.on.clipboard") { if let c = state.clipboard { state.image.setScene(state.sceneIndex, c) } }
+                        .disabled(state.clipboard == nil)
+                    Divider()
+                    Button("Alle Kanäle auf 0", systemImage: "eraser", role: .destructive) { state.image.clearScene(state.sceneIndex) }
+                } label: { Label("Szene", systemImage: "square.on.square") }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button("Datei öffnen", systemImage: "folder") { importing = true }
+                    Button("Datei sichern", systemImage: "square.and.arrow.up") { exporting = true }
+                    Divider()
+                    Button("Vom Pult lesen", systemImage: "arrow.down.circle") { state.readFromConsole() }
+                    Button("An Pult senden", systemImage: "arrow.up.circle") { confirmSend = true }
+                } label: { Label("Pult und Datei", systemImage: "arrow.up.arrow.down.circle") }
             }
         }
+        .sheet(item: $editTarget) { t in DeviceEditor(draft: t.device, isNew: t.isNew).environmentObject(state) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             importFile(result)
         }
@@ -122,56 +127,54 @@ struct ScenesView: View {
         }
     }
 
-    private var bankPicker: some View {
-        Picker("Bank", selection: $state.bank) {
-            ForEach(0..<Dc192Image.banks, id: \.self) { Text("Bank \($0 + 1)").tag($0) }
-        }
-        .pickerStyle(.menu)
-    }
-
-    private func sceneButtons(compact: Bool) -> some View {
-        HStack(spacing: compact ? 3 : 6) {
-            ForEach(0..<Dc192Image.scenesPerBank, id: \.self) { s in
-                let idx = Dc192Image.sceneIndex(bank: state.bank, scene: s)
-                Button { state.scene = s } label: {
-                    Text(state.image.isRecorded(idx) ? "\(s + 1)" : "\(s + 1)·")
-                        .frame(minWidth: compact ? 22 : 34, minHeight: 34)
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Picker("Bank", selection: $state.bank) {
+                    ForEach(0..<Dc192Image.banks, id: \.self) { Text("Bank \($0 + 1)").tag($0) }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(compact ? .small : .regular)
-                .tint(s == state.scene ? .accentColor : .secondary)
+                .pickerStyle(.menu)
+                .fixedSize()
+                Spacer(minLength: 0)
+                allColor
             }
-        }
-    }
-
-    private var sceneTitle: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(Dc192Image.sceneName(state.sceneIndex)).font(.headline)
-            if !state.image.isRecorded(state.sceneIndex) {
-                Text("leer – wird beim Bearbeiten angelegt").font(.caption).foregroundStyle(.secondary)
+            Picker("Szene", selection: $state.scene) {
+                ForEach(0..<Dc192Image.scenesPerBank, id: \.self) { s in
+                    Text(state.image.isRecorded(Dc192Image.sceneIndex(bank: state.bank, scene: s)) ? "\(s + 1)" : "\(s + 1)·").tag(s)
+                }
             }
+            .pickerStyle(.segmented)
+            Text(Dc192Image.sceneName(state.sceneIndex) + (state.image.isRecorded(state.sceneIndex) ? "" : " – im Pult leer, wird beim Bearbeiten angelegt"))
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder private var allColor: some View {
-        if let first = state.colorFixtures.first {
-            let c = FixtureProfile.color(state.image.scene(state.sceneIndex), fixture: first, roles: state.roles(first))
+        if state.colorDevices.count > 1, let first = state.colorDevices.first {
+            let c = FixtureProfile.color(state.image.scene(state.sceneIndex), base: first.base, roles: first.roles)
             ColorChooser(title: "Farbe für alle", current: Color(red: c.r, green: c.g, blue: c.b)) { r, g, b in
-                state.applyColor(state.colorFixtures, r: r, g: g, b: b)
+                state.applyColor(state.colorDevices, r: r, g: g, b: b)
             }
         }
     }
 
-    @ViewBuilder private var copyPaste: some View {
-        Button("Kopieren") { state.clipboard = state.image.scene(state.sceneIndex) }
-        Button("Einfügen") { if let c = state.clipboard { state.image.setScene(state.sceneIndex, c) } }
-            .disabled(state.clipboard == nil)
-        Button("Alle auf 0", role: .destructive) { state.image.clearScene(state.sceneIndex) }
-    }
-
-    @ViewBuilder private var sceneActions: some View {
-        allColor
-        copyPaste
+    @ViewBuilder private var freeChannels: some View {
+        let free = state.freeChannels
+        if !free.isEmpty {
+            DisclosureGroup(isExpanded: $showFree) {
+                LazyVStack(spacing: 6) {
+                    ForEach(free, id: \.self) { ch in ChannelSlider(channel: ch, label: "DMX \(ch + 1)") }
+                }
+                .padding(.top, 6)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Kanäle ohne Gerät (\(free.count))").font(.headline)
+                    Text("Für Geräte, die noch nicht angelegt sind").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(16)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 22))
+        }
     }
 
     private func importFile(_ result: Result<URL, Error>) {
@@ -186,147 +189,12 @@ struct ScenesView: View {
     }
 }
 
-struct FixtureCard: View {
-    @EnvironmentObject var state: AppState
-    let fixture: Int
-    /// Width the 16 faders need at minimum (16 × 22 pt + 15 × 4 pt spacing).
-    private static let stripWidth: CGFloat = 16 * 22 + 15 * 4
-
-    var body: some View {
-        let roles = state.roles(fixture)
-        VStack(alignment: .leading, spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack { title; Spacer(minLength: 8); colorButton(roles) }
-                VStack(alignment: .leading, spacing: 6) { title; colorButton(roles) }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { profileMenu; codeField; Spacer(minLength: 8); fullZero }
-                VStack(alignment: .leading, spacing: 6) { HStack(spacing: 8) { profileMenu; codeField }; HStack { fullZero } }
-                VStack(alignment: .leading, spacing: 6) { profileMenu; codeField; HStack { fullZero } }
-            }
-            // Faders and segment colours share one layout; in narrow windows they scroll sideways.
-            ViewThatFits(in: .horizontal) {
-                channelStrip(roles).frame(minWidth: Self.stripWidth)
-                ScrollView(.horizontal) { channelStrip(roles).frame(width: Self.stripWidth).padding(.bottom, 6) }
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color(uiColor: .secondarySystemBackground)))
-        .onAppear { codeText = state.profiles[fixture] }
-    }
-
-    private var title: some View {
-        HStack {
-            Text("Gerät \(fixture + 1)").font(.headline)
-            Text("DMX \(fixture * 16 + 1)–\(fixture * 16 + 16)").font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    @ViewBuilder private func colorButton(_ roles: [ChannelRole]) -> some View {
-        if FixtureProfile.hasColor(roles) {
-            let n = FixtureProfile.segments(roles).count
-            ColorChooser(title: n > 1 ? "Alle \(n) Segmente" : "Farbe", current: currentColor(roles)) { r, g, b in
-                state.applyColor([fixture], r: r, g: g, b: b)
-            }
-        }
-    }
-
-    private var profileMenu: some View {
-        Menu {
-            ForEach(FixtureProfile.presets, id: \.code) { p in
-                Button(p.name) { state.profiles[fixture] = p.code; codeText = p.code }
-            }
-        } label: {
-            Label(FixtureProfile.presetName(state.profiles[fixture]), systemImage: "lightbulb")
-                .font(.callout)
-        }
-    }
-
-    private var codeField: some View {
-        TextField("z. B. DRGBS", text: $codeText)
-            .textInputAutocapitalization(.characters)
-            .autocorrectionDisabled()
-            .font(.system(.callout, design: .monospaced))
-            .frame(width: 170)
-            .textFieldStyle(.roundedBorder)
-            .onSubmit { commitCode() }
-            .onChange(of: codeText) { _ in commitCode() }
-    }
-
-    @ViewBuilder private var fullZero: some View {
-        Button("Voll") { setAll(255) }.font(.caption)
-        Button("Null") { setAll(0) }.font(.caption)
-    }
-
-    private func channelStrip(_ roles: [ChannelRole]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            let segs = FixtureProfile.segments(roles)
-            if !segs.isEmpty {
-                GeometryReader { g in
-                    let colW = (g.size.width - 15 * 4) / 16
-                    ZStack(alignment: .topLeading) {
-                        ForEach(Array(segs.enumerated()), id: \.offset) { i, seg in
-                            let first = seg.min() ?? 0
-                            let span = (seg.max() ?? 0) - first + 1
-                            let c = FixtureProfile.color(state.image.scene(state.sceneIndex), fixture: fixture, roles: roles, segment: seg)
-                            ColorChooser(title: "", current: Color(red: c.r, green: c.g, blue: c.b), compact: true) { r, gg, b in
-                                state.applyColor(fixture: fixture, segment: seg, r: r, g: gg, b: b)
-                            }
-                            .frame(width: CGFloat(span) * colW + CGFloat(span - 1) * 4)
-                            .offset(x: CGFloat(first) * (colW + 4))
-                            .accessibilityLabel("Segment \(i + 1) Farbe")
-                        }
-                    }
-                }
-                .frame(height: 24)
-            }
-            HStack(spacing: 4) {
-                ForEach(0..<Dc192Image.channelsPerFixture, id: \.self) { c in
-                    let ch = fixture * 16 + c
-                    VStack(spacing: 4) {
-                        Text("\(state.image.channel(state.sceneIndex, ch))")
-                            .font(.system(size: 10, design: .monospaced))
-                        VerticalFader(value: Binding(
-                            get: { Double(state.image.channel(state.sceneIndex, ch)) },
-                            set: { state.image.setChannel(state.sceneIndex, ch, UInt8(max(0, min(255, $0.rounded())))) }))
-                            .frame(width: 22, height: 170)
-                        if roles[c] == .none {
-                            Text("\(c + 1)").font(.system(size: 10)).foregroundStyle(.secondary)
-                        } else {
-                            Text(roles[c].label).font(.system(size: 10, weight: .semibold)).foregroundStyle(roles[c].color)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-        }
-    }
-
-    @State private var codeText = ""
-
-    private func commitCode() {
-        let n = FixtureProfile.normalize(codeText)
-        if n != codeText { codeText = n }
-        if state.profiles[fixture] != n { state.profiles[fixture] = n }
-    }
-
-    private func currentColor(_ roles: [ChannelRole]) -> Color {
-        let c = FixtureProfile.color(state.image.scene(state.sceneIndex), fixture: fixture, roles: roles)
-        return Color(red: c.r, green: c.g, blue: c.b)
-    }
-
-    private func setAll(_ v: UInt8) {
-        var s = state.image.scene(state.sceneIndex)
-        for c in 0..<16 { s[fixture * 16 + c] = v }
-        state.image.setScene(state.sceneIndex, s)
-    }
-}
-
 /// Swatch button with quick colours and the system colour picker.
 struct ColorChooser: View {
     let title: String
     let current: Color
     var compact = false
+    var wide = false
     let apply: (UInt8, UInt8, UInt8) -> Void
     @State private var show = false
 
@@ -337,11 +205,13 @@ struct ColorChooser: View {
                     .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.5)))
                     .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22)
             } else {
-                HStack(spacing: 6) {
-                    Circle().fill(current).frame(width: 20, height: 20)
+                HStack(spacing: 8) {
+                    Circle().fill(current).frame(width: 22, height: 22)
                         .overlay(Circle().stroke(Color.secondary.opacity(0.4)))
                     Text(title)
+                    if wide { Spacer(minLength: 0) }
                 }
+                .frame(maxWidth: wide ? .infinity : nil)
             }
         }
         .buttonStyle(.bordered)
@@ -369,31 +239,6 @@ struct ColorChooser: View {
             .padding()
             .frame(minWidth: 320)
             .presentationDetents([.medium])
-        }
-    }
-}
-
-/// Touch-friendly vertical fader 0…255.
-struct VerticalFader: View {
-    @Binding var value: Double
-
-    var body: some View {
-        GeometryReader { g in
-            let h = g.size.height
-            let frac = value / 255
-            ZStack(alignment: .bottom) {
-                Capsule().fill(Color.secondary.opacity(0.25)).frame(width: 6)
-                Capsule().fill(Color.accentColor).frame(width: 6, height: max(6, h * frac))
-                Circle().fill(Color.white).shadow(radius: 1)
-                    .frame(width: 20, height: 20)
-                    .offset(y: -(h - 20) * frac)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                let f = 1 - min(max((v.location.y - 10) / max(h - 20, 1), 0), 1)
-                value = f * 255
-            })
         }
     }
 }
@@ -454,7 +299,7 @@ struct ControlView: View {
                     Text("(aus)").tag("")
                     ForEach(midi.sources) { Text($0.name).tag($0.name) }
                 }
-                .onChange(of: sourceName) { n in midi.listen(to: midi.sources.first { $0.name == n }) }
+                .onChange(of: sourceName) { _, n in midi.listen(to: midi.sources.first { $0.name == n }) }
                 ForEach(midi.log, id: \.self) { Text($0).font(.system(.caption, design: .monospaced)) }
             } header: { Text("MIDI-Monitor") } footer: {
                 Text("Steht der Schalter auf MIDI, meldet das Pult über die hintere USB-Buchse („USB MIDI“, am iPad per USB-C-Adapter) jeden Tastendruck.")
@@ -653,7 +498,7 @@ struct ConnectionView: View {
         .navigationTitle("Verbindung")
         .onAppear { if state.mode == .wifi { browser.start() } }
         .onDisappear { browser.stop(); state.ble.stopScan() }
-        .onChange(of: state.mode) { m in
+        .onChange(of: state.mode) { _, m in
             if m == .wifi { state.ble.stopScan(); browser.start() } else { browser.stop() }
             Task { await state.autoConnect() }
         }
@@ -950,36 +795,46 @@ struct DiagnosticsView: View {
 // MARK: - Help
 
 struct HelpView: View {
+    private let sections: [(title: String, steps: [String])] = [
+        ("Pult lesen", [
+            "Schalter auf DMX, Pult aus.",
+            "FIXTURE 2 + FIXTURE 3 + SCENE 1 halten und einschalten – „rEAd“ erscheint.",
+            "Unter „Szenen“ → „Pult und Datei“ → „Vom Pult lesen“.",
+            "SCENE 7 + SCENE 8 halten, bis „101“ erscheint.",
+        ]),
+        ("Pult schreiben", [
+            "Schalter auf DMX, Pult aus.",
+            "FIXTURE 2 + FIXTURE 3 + SCENE 2 halten und einschalten – „rEAd“ blinkt.",
+            "„Pult und Datei“ → „An Pult senden“. Das Pult zeigt „reCe“, dann „101“.",
+            "Pult aus- und wieder einschalten.",
+        ]),
+    ]
+
     var body: some View {
-        ScrollView {
-            Text(helpText).padding().frame(maxWidth: 760, alignment: .leading)
+        List {
+            Section {
+                Text("Die vordere „USB PORT“-Buchse des Botex DC-192 ist eine RS-485-Datenleitung. Über sie gibt das Pult seinen kompletten Speicher (240 Szenen, 12 Chases, Einstellungen) aus und nimmt ihn wieder an. Die Bridge (ESP32-C3 oder ESP32-S3) steckt dort und reicht die Daten per Bluetooth oder WLAN an diese App weiter.")
+            }
+            ForEach(sections, id: \.title) { sec in
+                Section(sec.title) {
+                    ForEach(Array(sec.steps.enumerated()), id: \.offset) { i, step in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text("\(i + 1)").font(.body.monospacedDigit().weight(.semibold)).foregroundStyle(.tint)
+                            Text(step)
+                        }
+                    }
+                }
+            }
+            Section("Geräte") {
+                Text("Unter „Geräte“ legst du jeden Scheinwerfer mit Namen, DMX-Startadresse und Kanalbelegung an (z. B. Helligkeit, Rot, Grün, Blau, Strobe). Die Szenen-Seite zeigt dann pro Gerät Farbwähler und Regler. Einzelne Kanäle sind bei jedem Gerät unter „Einzelne Kanäle“ erreichbar.")
+            }
+            Section("Szenen") {
+                Text("30 Bänke × 8 Szenen mit je 192 DMX-Kanälen. „3·“ heißt: Szene im Pult leer. Die App speichert automatisch; jede gelesene Sicherung liegt in der Dateien-App unter „DC-192“.")
+            }
+            Section("Live-Steuerung (MIDI)") {
+                Text("Noten 0–11: Chase 1–12, 12–19: Szene 1–8, 20–49: Bank 1–30, 50 Audio, 51 Auto, 52 Blackout. Das Pult hört nur am DIN-Eingang MIDI IN (Schalter auf DMX). Die hintere USB-Buchse meldet im MIDI-Betrieb die Tastendrücke.")
+            }
         }
         .navigationTitle("Hilfe")
-    }
-
-    private var helpText: String {
-        """
-        Die vordere „USB PORT“-Buchse des Botex DC-192 ist eine RS-485-Datenleitung. Über sie gibt das Pult seinen kompletten Speicher (64 KB: 240 Szenen, 12 Chases, Einstellungen) aus und nimmt ihn wieder an. Die Bridge (ESP32-C3 oder ESP32-S3) steckt dort und reicht die Daten per Bluetooth oder WLAN an diese App weiter.
-
-        PULT LESEN
-        1. Schalter auf DMX, Pult aus.
-        2. FIXTURE 2 + FIXTURE 3 + SCENE 1 halten und einschalten → „rEAd“.
-        3. In der App „Vom Pult lesen“.
-        4. SCENE 7 + SCENE 8 halten, bis „101“ erscheint.
-
-        PULT SCHREIBEN
-        1. Schalter auf DMX, Pult aus.
-        2. FIXTURE 2 + FIXTURE 3 + SCENE 2 halten und einschalten → „rEAd“ blinkt.
-        3. In der App „An Pult senden“. Das Pult zeigt „reCe“, dann „101“.
-        4. Pult aus- und wieder einschalten.
-
-        SZENEN
-        30 Bänke × 8 Szenen, je 192 Kanäle (12 Geräte × 16 Kanäle). „3·“ = Szene im Pult leer.
-        Die App speichert automatisch; jede gelesene Sicherung liegt in der Dateien-App unter „DC-192“.
-
-        LIVE-STEUERUNG (MIDI)
-        Noten 0–11 Chase 1–12, 12–19 Szene 1–8, 20–49 Bank 1–30, 50 Audio, 51 Auto, 52 Blackout.
-        Das Pult hört nur am DIN-Eingang MIDI IN (Schalter auf DMX). Die hintere USB-Buchse meldet im MIDI-Betrieb die Tastendrücke.
-        """
     }
 }
