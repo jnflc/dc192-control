@@ -114,7 +114,7 @@
                                         <TextBlock Text="Für Geräte, die noch nicht angelegt sind" FontSize="12" Opacity="0.6" />
                                     </StackPanel>
                                 </Expander.Header>
-                                <StackPanel x:Name="FreePanel" Spacing="2" />
+                                <Grid x:Name="FreePanel" ColumnSpacing="24" RowSpacing="2" />
                             </Expander>
                         </StackPanel>
                     </ScrollViewer>
@@ -182,8 +182,9 @@
                                 <InfoBar x:Name="DevOverlap" Severity="Warning" IsClosable="False" />
                                 <TextBlock Text="Kanalbelegung" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,0" />
                                 <TextBlock TextWrapping="Wrap" FontSize="12" Opacity="0.7"
-                                           Text="Wie im Handbuch des Geräts. Wiederholen sich Farben (z. B. RGBW RGBW …), bekommt jedes Segment einen eigenen Farbwähler. Kanäle mit „Allgemein“ stellst du mit einem Regler ein." />
-                                <StackPanel x:Name="DevRoles" Spacing="4" />
+                                           Text="Wie im Handbuch des Geräts. Kombinierte Geräte (z. B. Nebelmaschine mit Licht) setzt du mit „Baustein anhängen“ zusammen. Wiederholen sich Farben (RGBW RGBW …), bekommt jedes Segment einen eigenen Farbwähler. Regler mit eigenem Namen, Schalter und Auswahl stehen direkt auf der Gerätekarte." />
+                                <StackPanel x:Name="DevRoles" Spacing="6" />
+                                <DropDownButton x:Name="DevAddBlock" Content="Baustein anhängen" />
                             </StackPanel>
                         </Grid>
                     </ScrollViewer>

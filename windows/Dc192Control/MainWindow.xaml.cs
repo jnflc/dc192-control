@@ -32,7 +32,9 @@ public sealed class AppSettings
     /// <summary>Devices with name, DMX address and channel layout (null = not migrated yet).</summary>
     public List<Device>? Devices { get; set; }
 
-    public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DC192Control");
+    /// <summary>Data folder; DC192_DATA_DIR overrides it (for test instances next to the real one).</summary>
+    public static string Dir => Environment.GetEnvironmentVariable("DC192_DATA_DIR") is { Length: > 0 } d ? d
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DC192Control");
     private static string FilePath => Path.Combine(Dir, "settings.json");
 
     public static AppSettings Load()

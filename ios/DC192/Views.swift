@@ -78,7 +78,7 @@ struct ScenesView: View {
                     } description: {
                         Text("Lege deine Scheinwerfer mit Namen, DMX-Adresse und Kanalbelegung an. Dann stellst du hier Farbe und Helligkeit ein.")
                     } actions: {
-                        Button("Gerät hinzufügen") { editTarget = DeviceEditTarget(device: .new(in: state.devices), isNew: true) }
+                        Button("Gerät hinzufügen") { editTarget = DeviceEditTarget(device: state.newDevice(), isNew: true) }
                             .buttonStyle(.borderedProminent)
                     }
                 } else {
@@ -162,8 +162,8 @@ struct ScenesView: View {
         let free = state.freeChannels
         if !free.isEmpty {
             DisclosureGroup(isExpanded: $showFree) {
-                LazyVStack(spacing: 6) {
-                    ForEach(free, id: \.self) { ch in ChannelSlider(channel: ch, label: "DMX \(ch + 1)") }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 20)], spacing: 6) {
+                    ForEach(free, id: \.self) { ch in ChannelSlider(channel: ch, label: "DMX \(ch + 1)", labelWidth: 60) }
                 }
                 .padding(.top, 6)
             } label: {

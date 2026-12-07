@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -22,22 +23,104 @@ public sealed class Device
     /// <summary>One letter per channel (see FixtureProfile).</summary>
     [JsonPropertyName("code")] public string Code { get; set; } = "";
 
+    /// <summary>Names, switch values and selection entries for single channels (0-based channel index).</summary>
+    [JsonPropertyName("extras")] public List<ChannelExtra> Extras { get; set; } = new();
+
     [JsonIgnore] public int Base => Address - 1;
     [JsonIgnore] public int LastAddress => Address + Channels - 1;
     [JsonIgnore] public ChannelRole[] Roles => FixtureProfile.Parse(Code, Channels);
-    [JsonIgnore] public string TypeName => FixtureProfile.PresetName(Code);
+    [JsonIgnore] public string TypeName => FixtureProfile.TypeName(this);
     [JsonIgnore] public string ChannelText => Channels == 1 ? $"DMX {Address}" : $"DMX {Address}–{LastAddress}";
 
     public bool Overlaps(Device o) => o.Id != Id && Address <= o.LastAddress && o.Address <= LastAddress;
+
+    public ChannelExtra? Extra(int ch) => Extras.FirstOrDefault(e => e.Ch == ch);
+
+    public ChannelExtra ExtraFor(int ch)
+    {
+        var e = Extra(ch);
+        if (e == null) Extras.Add(e = new ChannelExtra { Ch = ch });
+        return e;
+    }
+
+    /// <summary>Name shown for one channel: its own name, else the role.</summary>
+    public string Label(int ch, ChannelRole role)
+    {
+        var n = Extra(ch)?.Name;
+        if (!string.IsNullOrWhiteSpace(n)) return n.Trim();
+        return role switch
+        {
+            ChannelRole.None => $"Kanal {ch + 1}", ChannelRole.Switch => "Schalter", ChannelRole.Select => "Auswahl",
+            _ => FixtureProfile.RoleName(role)
+        };
+    }
+
+    public bool HasName(int ch) => !string.IsNullOrWhiteSpace(Extra(ch)?.Name);
 
     public void Clamp()
     {
         Code = FixtureProfile.Normalize(Code);
         Channels = Math.Clamp(Channels, 1, MaxChannels);
         Address = Math.Clamp(Address, 1, Dc192Image.Channels - Channels + 1);
+        Extras ??= new();
+        Extras = Extras.Where(e => e != null && e.Ch >= 0 && e.Ch < Channels).GroupBy(e => e.Ch).Select(g => g.First()).OrderBy(e => e.Ch).ToList();
+        foreach (var e in Extras) e.Clamp();
     }
 
-    public Device Copy() => (Device)MemberwiseClone();
+    public Device Copy()
+    {
+        var d = (Device)MemberwiseClone();
+        d.Extras = Extras.Select(e => e.Copy()).ToList();
+        return d;
+    }
+
+    /// <summary>Replaces the layout with a preset.</summary>
+    public void ApplyPreset(Block p)
+    {
+        Code = p.Code;
+        if (p.Code.Length > 0) Channels = p.Code.Length;
+        Extras = (p.Extras ?? Array.Empty<ChannelExtra>()).Select(e => e.Copy()).ToList();
+        Clamp();
+    }
+
+    /// <summary>Appends a building block (e.g. RGB to a fog machine). Returns false if the device would get too many channels.</summary>
+    public bool Append(Block b)
+    {
+        if (Channels + b.Code.Length > MaxChannels) return false;
+        var roles = Roles;
+        Code = FixtureProfile.Code(roles).PadRight(Channels, '-') + b.Code;
+        foreach (var e in b.Extras ?? Array.Empty<ChannelExtra>()) { var c = e.Copy(); c.Ch += Channels; Extras.Add(c); }
+        Channels += b.Code.Length;
+        Clamp();
+        return true;
+    }
+
+    public void RemoveChannel(int ch)
+    {
+        if (Channels <= 1 || ch < 0 || ch >= Channels) return;
+        var roles = Roles.ToList();
+        roles.RemoveAt(ch);
+        Code = FixtureProfile.Code(roles.ToArray());
+        Extras.RemoveAll(e => e.Ch == ch);
+        foreach (var e in Extras) if (e.Ch > ch) e.Ch--;
+        Channels--;
+        Clamp();
+    }
+
+    /// <summary>"Full" switches the light on (colour, dimmer, plain channels); "off" sets everything to 0 and switches to their off value.</summary>
+    public void SetAll(byte[] scene, bool on)
+    {
+        var roles = Roles;
+        for (int i = 0; i < Channels && Base + i < scene.Length; i++)
+        {
+            var e = Extra(i);
+            if (on)
+            {
+                if (FixtureProfile.IsColorRole(roles[i]) || roles[i] == ChannelRole.Dimmer || (roles[i] == ChannelRole.None && !HasName(i))) scene[Base + i] = 255;
+            }
+            else scene[Base + i] = roles[i] == ChannelRole.Switch ? (byte)(e?.OffValue ?? 0) : (byte)0;
+        }
+    }
 
     /// <summary>Lowest start address where <paramref name="channels"/> channels are still free (1 if none).</summary>
     public static int FreeAddress(IEnumerable<Device> list, int channels)
@@ -48,10 +131,27 @@ public sealed class Device
         return 1;
     }
 
-    public static Device New(IReadOnlyCollection<Device> list)
+    /// <summary>New device with the layout of <paramref name="like"/> (usually the previous device) or Dimmer + RGB + Strobe.</summary>
+    public static Device New(IReadOnlyCollection<Device> list, Device? like = null)
     {
-        const string code = "DRGBS";
-        return new Device { Name = $"Gerät {list.Count + 1}", Code = code, Channels = code.Length, Address = FreeAddress(list, code.Length) };
+        var d = like?.Copy() ?? new Device { Code = "DRGBS", Channels = 5 };
+        d.Id = Guid.NewGuid();
+        d.Name = NextName(list, like?.Name);
+        d.Address = FreeAddress(list, d.Channels);
+        return d;
+    }
+
+    /// <summary>"PAR 3" → "PAR 4", "Nebelmaschine" → "Nebelmaschine 2"; never a name already in use.</summary>
+    public static string NextName(IReadOnlyCollection<Device> list, string? previous)
+    {
+        bool used(string n) => list.Any(d => string.Equals(d.Name, n, StringComparison.OrdinalIgnoreCase));
+        string stem; int n;
+        var m = Regex.Match(previous?.Trim() ?? "", @"^(.*?)(\d+)$");
+        if (m.Success) { stem = m.Groups[1].Value; n = int.Parse(m.Groups[2].Value) + 1; }
+        else if (!string.IsNullOrWhiteSpace(previous)) { stem = previous.Trim() + " "; n = 2; }
+        else { stem = "Gerät "; n = list.Count + 1; }
+        while (used(stem + n)) n++;
+        return stem + n;
     }
 
     /// <summary>Up to v1.6 the app had 12 fixed 16-channel slots with a channel code each.</summary>
@@ -70,7 +170,7 @@ public sealed class Device
     private sealed class FileFormat
     {
         [JsonPropertyName("format")] public string Format { get; set; } = "dc192-devices";
-        [JsonPropertyName("version")] public int Version { get; set; } = 1;
+        [JsonPropertyName("version")] public int Version { get; set; } = 2;
         [JsonPropertyName("devices")] public List<Device> Devices { get; set; } = new();
     }
 
@@ -86,8 +186,46 @@ public sealed class Device
         foreach (var d in list)
         {
             if (string.IsNullOrWhiteSpace(d.Name)) d.Name = "Gerät";
+            if (d.Id == Guid.Empty) d.Id = Guid.NewGuid();
             d.Clamp();
         }
         return list;
     }
 }
+
+/// <summary>Extra settings of one channel: own name, on/off value of a switch, entries of a selection.</summary>
+public sealed class ChannelExtra
+{
+    [JsonPropertyName("ch")] public int Ch { get; set; }
+    [JsonPropertyName("name"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Name { get; set; }
+    /// <summary>Switch: DMX value when on / off.</summary>
+    [JsonPropertyName("on"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? On { get; set; }
+    [JsonPropertyName("off"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Off { get; set; }
+    /// <summary>Selection: named fixed values.</summary>
+    [JsonPropertyName("options"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<ChannelOption>? Options { get; set; }
+
+    [JsonIgnore] public int OnValue => On ?? 255;
+    [JsonIgnore] public int OffValue => Off ?? 0;
+
+    public void Clamp()
+    {
+        if (On != null) On = Math.Clamp(On.Value, 0, 255);
+        if (Off != null) Off = Math.Clamp(Off.Value, 0, 255);
+        if (Options != null) foreach (var o in Options) { o.Value = Math.Clamp(o.Value, 0, 255); o.Name ??= ""; }
+    }
+
+    public ChannelExtra Copy() => new()
+    {
+        Ch = Ch, Name = Name, On = On, Off = Off,
+        Options = Options?.Select(o => new ChannelOption { Name = o.Name, Value = o.Value }).ToList()
+    };
+}
+
+public sealed class ChannelOption
+{
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    [JsonPropertyName("value")] public int Value { get; set; }
+}
+
+/// <summary>A device type or building block: channel code plus extras (channel index relative to the block).</summary>
+public sealed record Block(string Name, string Code, ChannelExtra[]? Extras = null);

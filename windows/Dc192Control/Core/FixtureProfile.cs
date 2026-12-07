@@ -3,33 +3,59 @@ using System.Linq;
 
 namespace Dc192Control.Core;
 
-public enum ChannelRole { None, Red, Green, Blue, White, Amber, UV, Dimmer, Strobe }
+public enum ChannelRole { None, Red, Green, Blue, White, Amber, UV, Dimmer, Strobe, Switch, Select }
 
 /// <summary>
 /// Channel layout of a device (see Device). Stored only in the app:
 /// the console itself knows nothing about colours. Code: one letter per channel starting at channel 1:
-/// R G B W A(mber) U(V) D(immer) S(trobe), "-" = other/unused.
+/// R G B W A(mber) U(V) D(immer) S(trobe), X = switch (on/off value), L = selection of fixed values,
+/// "-" = plain 0–255 control. Names, switch values and selection entries are in Device.Extras.
 /// </summary>
 public static class FixtureProfile
 {
-    public static readonly (string Name, string Code)[] Presets =
+    private static ChannelExtra[] Named(params string[] names) => names.Select((n, i) => new ChannelExtra { Ch = i, Name = n }).ToArray();
+    private static ChannelExtra[] Fog() => new[] { new ChannelExtra { Ch = 0, Name = "Nebel", On = 255, Off = 0 } };
+
+    /// <summary>Whole device types for the "Typ" menu.</summary>
+    public static readonly Block[] Presets =
     {
-        ("Nur Kanäle", ""),
-        ("Dimmer", "D"),
-        ("RGB", "RGB"),
-        ("RGBW", "RGBW"),
-        ("RGBA", "RGBA"),
-        ("RGBWA + UV", "RGBWAU"),
-        ("Dimmer + RGB", "DRGB"),
-        ("Dimmer + RGB + Strobe", "DRGBS"),
-        ("Dimmer + Strobe + RGB", "DSRGB"),
-        ("RGB + Dimmer + Strobe", "RGBDS"),
-        ("Dimmer + RGBW + Strobe", "DRGBWS"),
-        ("RGBW + Dimmer + Strobe", "RGBWDS"),
+        new("Nur Kanäle", ""),
+        new("Dimmer", "D"),
+        new("RGB", "RGB"),
+        new("RGBW", "RGBW"),
+        new("RGBA", "RGBA"),
+        new("RGBWA + UV", "RGBWAU"),
+        new("Dimmer + RGB", "DRGB"),
+        new("Dimmer + RGB + Strobe", "DRGBS"),
+        new("Dimmer + Strobe + RGB", "DSRGB"),
+        new("RGB + Dimmer + Strobe", "RGBDS"),
+        new("Dimmer + RGBW + Strobe", "DRGBWS"),
+        new("RGBW + Dimmer + Strobe", "RGBWDS"),
+        new("Nebelmaschine", "X", Fog()),
+        new("Nebelmaschine + RGB", "XRGB", Fog()),
+        new("Nebelmaschine + Dimmer + RGB", "XDRGB", Fog()),
+        new("Moving Head (Pan, Tilt, Dimmer, RGB)", "--DRGB", Named("Pan", "Tilt")),
+    };
+
+    /// <summary>Building blocks that can be appended to a device ("Baustein anhängen"), so types can be combined.</summary>
+    public static readonly Block[] Blocks =
+    {
+        new("Helligkeit (Dimmer)", "D"),
+        new("RGB", "RGB"),
+        new("RGBW", "RGBW"),
+        new("RGBA", "RGBA"),
+        new("Weiß", "W"),
+        new("UV", "U"),
+        new("Strobe", "S"),
+        new("Nebel (an/aus)", "X", Fog()),
+        new("Schalter (an/aus)", "X", new[] { new ChannelExtra { Ch = 0, Name = "Schalter", On = 255, Off = 0 } }),
+        new("Regler mit eigenem Namen", "-", Named("Regler")),
+        new("Auswahl (feste Werte)", "L", new[] { new ChannelExtra { Ch = 0, Name = "Modus", Options = new() { new() { Name = "Aus", Value = 0 }, new() { Name = "An", Value = 255 } } } }),
+        new("Pan + Tilt", "--", Named("Pan", "Tilt")),
     };
 
     public static string Normalize(string? code)
-        => new string((code ?? "").ToUpperInvariant().Where(c => "RGBWAUDS-.".Contains(c)).Select(c => c == '.' ? '-' : c).Take(Device.MaxChannels).ToArray());
+        => new string((code ?? "").ToUpperInvariant().Where(c => "RGBWAUDSXL-.".Contains(c)).Select(c => c == '.' ? '-' : c).Take(Device.MaxChannels).ToArray());
 
     /// <summary>Roles for <paramref name="count"/> channels; channels beyond the code are "other".</summary>
     public static ChannelRole[] Parse(string? code, int count = 16)
@@ -41,16 +67,57 @@ public static class FixtureProfile
             {
                 'R' => ChannelRole.Red, 'G' => ChannelRole.Green, 'B' => ChannelRole.Blue, 'W' => ChannelRole.White,
                 'A' => ChannelRole.Amber, 'U' => ChannelRole.UV, 'D' => ChannelRole.Dimmer, 'S' => ChannelRole.Strobe,
-                _ => ChannelRole.None
+                'X' => ChannelRole.Switch, 'L' => ChannelRole.Select, _ => ChannelRole.None
             };
         return roles;
     }
 
-    public static string PresetName(string code)
+    /// <summary>Name of the matching preset, or a generated description such as "Nebel + RGB" or "4× RGBW + Dimmer".</summary>
+    public static string TypeName(Device d)
     {
-        var n = Normalize(code);
-        foreach (var p in Presets) if (p.Code == n) return p.Name;
-        return "Eigene Belegung";
+        var n = Normalize(d.Code).TrimEnd('-');
+        foreach (var p in Presets)
+            if (p.Code.TrimEnd('-') == n && d.Extras.Count(e => !string.IsNullOrWhiteSpace(e.Name)) == (p.Extras?.Length ?? 0) && (p.Extras ?? Array.Empty<ChannelExtra>()).All(e => string.Equals(d.Extra(e.Ch)?.Name, e.Name, StringComparison.OrdinalIgnoreCase)))
+                return p.Name;
+        return Describe(d);
+    }
+
+    public static string Describe(Device d)
+    {
+        var roles = d.Roles;
+        var parts = new System.Collections.Generic.List<string>();
+        int plain = 0;
+        void flushPlain() { if (plain > 0) parts.Add(plain == 1 ? "1 Kanal" : $"{plain} Kanäle"); plain = 0; }
+        for (int c = 0; c < roles.Length; c++)
+        {
+            var r = roles[c];
+            string? name = d.Extra(c)?.Name;
+            if (string.IsNullOrWhiteSpace(name)) name = null;
+            if (r == ChannelRole.None && name == null) { plain++; continue; }
+            flushPlain();
+            if (IsColorRole(r))
+            {
+                var t = "";
+                var seen = new System.Collections.Generic.HashSet<ChannelRole>();
+                while (c < roles.Length && IsColorRole(roles[c]) && seen.Add(roles[c])) { t += Label(roles[c]); c++; }
+                c--;
+                parts.Add(t);
+                continue;
+            }
+            parts.Add(name ?? (r switch { ChannelRole.Dimmer => "Dimmer", ChannelRole.Strobe => "Strobe", ChannelRole.Switch => "Schalter", ChannelRole.Select => "Auswahl", _ => "Kanal" }));
+        }
+        flushPlain();
+        if (parts.Count == 0) return "Nur Kanäle";
+        // "RGBW + RGBW + RGBW" → "3× RGBW"
+        var outp = new System.Collections.Generic.List<string>();
+        for (int i = 0; i < parts.Count;)
+        {
+            int j = i;
+            while (j < parts.Count && parts[j] == parts[i]) j++;
+            outp.Add(j - i > 1 ? $"{j - i}× {parts[i]}" : parts[i]);
+            i = j;
+        }
+        return string.Join(" + ", outp);
     }
 
     public static bool HasColor(ChannelRole[] r) => r.Contains(ChannelRole.Red) && r.Contains(ChannelRole.Green) && r.Contains(ChannelRole.Blue);
@@ -60,13 +127,15 @@ public static class FixtureProfile
         => new string(roles.Select(r => r switch
         {
             ChannelRole.Red => 'R', ChannelRole.Green => 'G', ChannelRole.Blue => 'B', ChannelRole.White => 'W',
-            ChannelRole.Amber => 'A', ChannelRole.UV => 'U', ChannelRole.Dimmer => 'D', ChannelRole.Strobe => 'S', _ => '-'
+            ChannelRole.Amber => 'A', ChannelRole.UV => 'U', ChannelRole.Dimmer => 'D', ChannelRole.Strobe => 'S',
+            ChannelRole.Switch => 'X', ChannelRole.Select => 'L', _ => '-'
         }).ToArray()).TrimEnd('-');
 
     /// <summary>Name shown in the channel layout editor and next to sliders.</summary>
     public static string RoleName(ChannelRole r) => r switch
     {
-        ChannelRole.None => "Allgemein", ChannelRole.Dimmer => "Helligkeit", _ => LongName(r)
+        ChannelRole.None => "Regler", ChannelRole.Dimmer => "Helligkeit", ChannelRole.Switch => "Schalter (an/aus)",
+        ChannelRole.Select => "Auswahl (feste Werte)", _ => LongName(r)
     };
 
     public static readonly ChannelRole[] AllRoles = (ChannelRole[])Enum.GetValues(typeof(ChannelRole));
@@ -83,7 +152,7 @@ public static class FixtureProfile
         ChannelRole.Amber => "Amber", ChannelRole.UV => "UV", ChannelRole.Dimmer => "Dimmer", ChannelRole.Strobe => "Strobe", _ => ""
     };
 
-    private static bool IsColorRole(ChannelRole r) => r is ChannelRole.Red or ChannelRole.Green or ChannelRole.Blue
+    public static bool IsColorRole(ChannelRole r) => r is ChannelRole.Red or ChannelRole.Green or ChannelRole.Blue
         or ChannelRole.White or ChannelRole.Amber or ChannelRole.UV;
 
     /// <summary>

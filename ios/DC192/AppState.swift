@@ -51,10 +51,17 @@ final class AppState: ObservableObject {
         image.setScene(sceneIndex, s)
     }
 
-    func setAll(_ d: Device, _ v: UInt8) {
+    func setAll(_ d: Device, on: Bool) {
         var s = image.scene(sceneIndex)
-        for c in d.base..<min(d.base + d.channels, s.count) { s[c] = v }
+        d.setAll(&s, on: on)
         image.setScene(sceneIndex, s)
+    }
+
+    /// Device that was edited last; a new device starts with its layout.
+    var lastDeviceID: UUID?
+
+    func newDevice() -> Device {
+        Device.new(in: devices, like: devices.first { $0.id == lastDeviceID } ?? devices.last)
     }
 
     /// DMX channels (0-based) that belong to no device.

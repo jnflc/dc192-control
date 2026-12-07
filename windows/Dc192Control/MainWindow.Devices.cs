@@ -19,7 +19,11 @@ public sealed partial class MainWindow
     private List<Device> _devices = new();
     /// <summary>All sliders currently shown per DMX channel (0-based); a channel can appear more than once.</summary>
     private readonly Dictionary<int, List<(Slider Slider, TextBlock Value)>> _chSliders = new();
+    /// <summary>Other controls showing a channel (switches, selections): called with the new value.</summary>
+    private readonly Dictionary<int, List<Action<byte>>> _chUpdaters = new();
     private readonly List<(Device Dev, Border? Swatch, List<(Border Swatch, int[] Seg)> Segs)> _cards = new();
+    private readonly List<FrameworkElement> _freeRows = new();
+    private int _freeCols;
     private readonly List<FrameworkElement> _cardElements = new();
     private int _cardCols;
     private bool _cardsDirty, _scenesBuilt;
@@ -78,6 +82,7 @@ public sealed partial class MainWindow
     {
         _cardsDirty = false;
         _chSliders.Clear();
+        _chUpdaters.Clear();
         _cards.Clear();
         foreach (var col in DeviceColumns.Children.OfType<StackPanel>()) col.Children.Clear();
         _cardElements.Clear();
@@ -89,6 +94,7 @@ public sealed partial class MainWindow
         FreeHeader.Text = $"Kanäle ohne Gerät ({free.Count})";
         FreeExpander.Visibility = free.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         FreePanel.Children.Clear();
+        _freeRows.Clear();
         if (FreeExpander.IsExpanded) BuildFreeChannels();
 
         _cardCols = 0;
@@ -104,13 +110,37 @@ public sealed partial class MainWindow
 
     private void FreeExpander_Expanding(Expander sender, ExpanderExpandingEventArgs args)
     {
-        if (FreePanel.Children.Count == 0) BuildFreeChannels();
+        if (_freeRows.Count == 0) BuildFreeChannels();
     }
 
     private void BuildFreeChannels()
     {
         var v = _img.GetScene(SceneIdx);
-        foreach (var ch in FreeChannels()) FreePanel.Children.Add(ChannelRow(ch, $"DMX {ch + 1}", null, null, v));
+        foreach (var ch in FreeChannels()) _freeRows.Add(ChannelRow(ch, $"DMX {ch + 1}", null, null, v, 56));
+        _freeCols = 0;
+        LayoutFreeChannels();
+    }
+
+    /// <summary>Free channels in as many columns as fit (about 210 px each), DMX numbers running left to right.</summary>
+    private void LayoutFreeChannels()
+    {
+        if (_freeRows.Count == 0) return;
+        double avail = DeviceScroller.ActualWidth - 24 - 48;
+        int cols = Math.Clamp((int)((avail + 24) / (210 + 24)), 1, 8);
+        if (cols == _freeCols) return;
+        _freeCols = cols;
+        FreePanel.Children.Clear();
+        FreePanel.ColumnDefinitions.Clear();
+        FreePanel.RowDefinitions.Clear();
+        for (int c = 0; c < cols; c++) FreePanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        int rows = (_freeRows.Count + cols - 1) / cols;
+        for (int r = 0; r < rows; r++) FreePanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int i = 0; i < _freeRows.Count; i++)
+        {
+            Grid.SetRow(_freeRows[i], i / cols);
+            Grid.SetColumn(_freeRows[i], i % cols);
+            FreePanel.Children.Add(_freeRows[i]);
+        }
     }
 
     /// <summary>Bank, scene buttons and actions in one row when wide, wrapped onto two or three rows when narrow.</summary>
@@ -132,6 +162,7 @@ public sealed partial class MainWindow
     {
         double avail = DeviceScroller.ActualWidth - 24;
         if (avail <= 0) return;
+        LayoutFreeChannels();
         int cols = Math.Max(1, (int)((avail + 16) / (360 + 16)));
         if (cols == _cardCols) return;
         _cardCols = cols;
@@ -167,10 +198,12 @@ public sealed partial class MainWindow
         var menu = new MenuFlyout();
         var edit = new MenuFlyoutItem { Text = "Gerät bearbeiten", Icon = new SymbolIcon(Symbol.Edit) };
         edit.Click += (_, _) => EditDevice(d);
-        var full = new MenuFlyoutItem { Text = "Alle Kanäle voll", Icon = new FontIcon { Glyph = "" } };
-        full.Click += (_, _) => SetDevice(d, 255);
-        var off = new MenuFlyoutItem { Text = "Alle Kanäle aus", Icon = new FontIcon { Glyph = "" } };
-        off.Click += (_, _) => SetDevice(d, 0);
+        var full = new MenuFlyoutItem { Text = "Licht voll an", Icon = new FontIcon { Glyph = "" } };
+        full.Click += (_, _) => SetDevice(d, true);
+        var off = new MenuFlyoutItem { Text = "Alles aus", Icon = new FontIcon { Glyph = "" } };
+        off.Click += (_, _) => SetDevice(d, false);
+        ToolTipService.SetToolTip(full, "Farb-, Helligkeits- und unbenannte Kanäle auf 255. Strobe, Schalter und Auswahl bleiben, wie sie sind.");
+        ToolTipService.SetToolTip(off, "Alle Kanäle auf 0, Schalter auf ihren Aus-Wert");
         menu.Items.Add(edit);
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(full);
@@ -217,13 +250,26 @@ public sealed partial class MainWindow
             }
         }
 
-        // brightness / strobe
+        // brightness, strobe, switches, selections and named controls, in channel order
+        bool primary = segs.Length > 0;
         for (int i = 0; i < roles.Length; i++)
-            if (roles[i] is ChannelRole.Dimmer or ChannelRole.Strobe)
-                panel.Children.Add(ChannelRow(d.Base + i, FixtureProfile.RoleName(roles[i]), null, null, scene));
+        {
+            int ch = d.Base + i;
+            if (ch >= scene.Length) break;
+            FrameworkElement? row = roles[i] switch
+            {
+                ChannelRole.Dimmer or ChannelRole.Strobe => ChannelRow(ch, d.Label(i, roles[i]), null, null, scene),
+                ChannelRole.Switch => SwitchRow(ch, d.Label(i, roles[i]), d.Extra(i), scene),
+                ChannelRole.Select => SelectRow(ch, d.Label(i, roles[i]), d.Extra(i), scene),
+                ChannelRole.None when d.HasName(i) => ChannelRow(ch, d.Label(i, roles[i]), null, null, scene),
+                _ => null
+            };
+            if (row == null) continue;
+            panel.Children.Add(row);
+            primary = true;
+        }
 
         // single channels, folded away unless there is nothing else to control
-        bool primary = segs.Length > 0 || roles.Contains(ChannelRole.Dimmer) || roles.Contains(ChannelRole.Strobe);
         var inner = new StackPanel { Spacing = 2 };
         var exp = new Expander
         {
@@ -235,8 +281,9 @@ public sealed partial class MainWindow
             if (inner.Children.Count > 0) return;
             var v = _img.GetScene(SceneIdx);
             for (int i = 0; i < d.Channels; i++)
-                inner.Children.Add(ChannelRow(d.Base + i, roles[i] == ChannelRole.None ? $"Kanal {i + 1}" : FixtureProfile.RoleName(roles[i]),
-                    $"DMX {d.Address + i}", roles[i] is ChannelRole.None or ChannelRole.Dimmer or ChannelRole.Strobe ? null : RoleBrush(roles[i]), v));
+                if (d.Base + i < v.Length)
+                    inner.Children.Add(ChannelRow(d.Base + i, d.Label(i, roles[i]), $"DMX {d.Address + i}",
+                        FixtureProfile.IsColorRole(roles[i]) ? RoleBrush(roles[i]) : null, v));
         }
         exp.Expanding += (_, _) => fill();
         if (!primary) fill();
@@ -251,10 +298,10 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Label, horizontal 0–255 slider and value for one DMX channel (0-based).</summary>
-    private FrameworkElement ChannelRow(int ch, string label, string? detail, Brush? tint, byte[] scene)
+    private FrameworkElement ChannelRow(int ch, string label, string? detail, Brush? tint, byte[] scene, double labelWidth = 112)
     {
         var g = new Grid { ColumnSpacing = 10 };
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(labelWidth) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
         var lab = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -276,19 +323,76 @@ public sealed partial class MainWindow
         return g;
     }
 
+    /// <summary>Label and a control (switch, selection) in the same layout as a slider row.</summary>
+    private static Grid LabeledRow(string label, string detail, FrameworkElement control)
+    {
+        var g = new Grid { ColumnSpacing = 10 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var lab = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        lab.Children.Add(new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis });
+        lab.Children.Add(new TextBlock { Text = detail, FontSize = 11, Opacity = 0.6 });
+        g.Children.Add(lab);
+        Grid.SetColumn(control, 1);
+        g.Children.Add(control);
+        return g;
+    }
+
+    private void AddUpdater(int ch, Action<byte> a)
+    {
+        if (!_chUpdaters.TryGetValue(ch, out var list)) _chUpdaters[ch] = list = new();
+        list.Add(a);
+    }
+
+    /// <summary>On/off switch: writes the configured on or off value. Counts as on when the value is nearer to the on value.</summary>
+    private FrameworkElement SwitchRow(int ch, string label, ChannelExtra? x, byte[] scene)
+    {
+        int on = x?.OnValue ?? 255, off = x?.OffValue ?? 0;
+        bool isOn(byte v) => Math.Abs(v - on) < Math.Abs(v - off);
+        var ts = new ToggleSwitch { OnContent = $"An ({on})", OffContent = $"Aus ({off})", IsOn = isOn(scene[ch]), MinWidth = 0 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ts, label);
+        ts.Toggled += (_, _) => { if (!_updating) SetChannelValue(ch, (byte)(ts.IsOn ? on : off)); };
+        AddUpdater(ch, v => ts.IsOn = isOn(v));
+        return LabeledRow(label, $"DMX {ch + 1}", ts);
+    }
+
+    /// <summary>Selection of named fixed values; another value shows as "Wert n".</summary>
+    private FrameworkElement SelectRow(int ch, string label, ChannelExtra? x, byte[] scene)
+    {
+        var opts = x?.Options ?? new List<ChannelOption>();
+        var box = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (var o in opts) box.Items.Add(string.IsNullOrWhiteSpace(o.Name) ? $"Wert {o.Value}" : $"{o.Name}  ({o.Value})");
+        void show(byte v)
+        {
+            box.SelectedIndex = opts.FindIndex(o => o.Value == v);
+            box.PlaceholderText = $"Wert {v}";
+        }
+        show(scene[ch]);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, label);
+        box.SelectionChanged += (_, _) => { if (!_updating && box.SelectedIndex >= 0) SetChannelValue(ch, (byte)opts[box.SelectedIndex].Value); };
+        AddUpdater(ch, show);
+        return LabeledRow(label, $"DMX {ch + 1}", box);
+    }
+
     private void Slider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         if (_updating) return;
-        int ch = (int)((Slider)sender).Tag;
-        byte v = (byte)Math.Round(e.NewValue);
+        SetChannelValue((int)((Slider)sender).Tag, (byte)Math.Round(e.NewValue), sender);
+    }
+
+    /// <summary>Writes one channel of the current scene and updates every control showing it.</summary>
+    private void SetChannelValue(int ch, byte v, object? source = null)
+    {
         bool wasRecorded = _img.IsRecorded(SceneIdx);
         _img.SetChannel(SceneIdx, ch, v);
         _updating = true;
-        foreach (var (s, t) in _chSliders[ch])
-        {
-            if (s != sender) s.Value = v;
-            t.Text = v.ToString();
-        }
+        if (_chSliders.TryGetValue(ch, out var list))
+            foreach (var (s, t) in list)
+            {
+                if (!ReferenceEquals(s, source)) s.Value = v;
+                t.Text = v.ToString();
+            }
+        if (_chUpdaters.TryGetValue(ch, out var ups)) foreach (var a in ups) a(v);
         _updating = false;
         UpdateSwatches();
         if (!wasRecorded) UpdateSceneButtons();
@@ -301,6 +405,8 @@ public sealed partial class MainWindow
         var v = _img.GetScene(SceneIdx);
         foreach (var (ch, list) in _chSliders)
             foreach (var (s, t) in list) { s.Value = v[ch]; t.Text = v[ch].ToString(); }
+        foreach (var (ch, ups) in _chUpdaters)
+            foreach (var a in ups) a(v[ch]);
         _updating = false;
         UpdateSwatches();
         UpdateSceneButtons();
@@ -333,10 +439,10 @@ public sealed partial class MainWindow
         LoadScene();
     }
 
-    private void SetDevice(Device d, byte value)
+    private void SetDevice(Device d, bool on)
     {
         var v = _img.GetScene(SceneIdx);
-        for (int c = d.Base; c < Math.Min(d.Base + d.Channels, v.Length); c++) v[c] = value;
+        d.SetAll(v, on);
         _img.SetScene(SceneIdx, v);
         LoadScene();
     }
@@ -349,7 +455,7 @@ public sealed partial class MainWindow
 
     private void DevAddFromScenes_Click(object sender, RoutedEventArgs e)
     {
-        var d = Device.New(_devices);
+        var d = Device.New(_devices, _devices.LastOrDefault());
         _devices.Add(d);
         SaveDevices();
         EditDevice(d);
@@ -361,7 +467,15 @@ public sealed partial class MainWindow
     private void BuildDevicesPage()
     {
         foreach (var p in FixtureProfile.Presets) DevType.Items.Add(p.Name);
-        DevType.Items.Add("Eigene Belegung");
+        DevType.Items.Add(CustomType);
+        var blocks = new MenuFlyout();
+        foreach (var b in FixtureProfile.Blocks)
+        {
+            var it = new MenuFlyoutItem { Text = b.Name };
+            it.Click += (_, _) => AppendBlock(b);
+            blocks.Items.Add(it);
+        }
+        DevAddBlock.Flyout = blocks;
         for (int row = 0; row < Dc192Image.Fixtures; row++)
         {
             ChannelMapGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -469,7 +583,7 @@ public sealed partial class MainWindow
         if (d == null) return;
         _devUpdating = true;
         DevName.Text = d.Name;
-        DevType.SelectedItem = d.TypeName;
+        DevType.SelectedItem = TypeItem(d);
         DevChannels.Value = d.Channels;
         DevAddress.Maximum = Dc192Image.Channels - d.Channels + 1;
         DevAddress.Value = d.Address;
@@ -478,6 +592,22 @@ public sealed partial class MainWindow
         UpdateDevInfo(d);
     }
 
+    private const string CustomType = "Eigene Belegung";
+    private static string TypeItem(Device d) => FixtureProfile.Presets.Any(p => p.Name == d.TypeName) ? d.TypeName : CustomType;
+
+    private void UpdateTypeBox(Device d)
+    {
+        _devUpdating = true;
+        DevType.SelectedItem = TypeItem(d);
+        _devUpdating = false;
+    }
+
+    private static NumberBox ValueBox(string header, int value) => new()
+    {
+        Header = header, Minimum = 0, Maximum = 255, Value = value, Width = 130, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
+    };
+
+    /// <summary>One block per channel: role, own name, and for switches/selections their DMX values.</summary>
     private void BuildRoleRows(Device d)
     {
         DevRoles.Children.Clear();
@@ -485,37 +615,150 @@ public sealed partial class MainWindow
         for (int i = 0; i < d.Channels; i++)
         {
             int idx = i;
+            var role = roles[i];
+            var x = d.Extra(i);
+            var block = new StackPanel { Spacing = 8, Padding = new Thickness(12, 8, 8, 10), CornerRadius = new CornerRadius(6), Background = CardBrush, BorderBrush = StrokeBrush, BorderThickness = new Thickness(1) };
             var g = new Grid { ColumnSpacing = 12 };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var lab = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             lab.Children.Add(new TextBlock { Text = $"Kanal {i + 1}" });
             lab.Children.Add(new TextBlock { Text = $"DMX {d.Address + i}", FontSize = 11, Opacity = 0.6 });
             g.Children.Add(lab);
-            var box = new ComboBox { Width = 200 };
+
+            var box = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center };
             foreach (var r in FixtureProfile.AllRoles) box.Items.Add(FixtureProfile.RoleName(r));
-            box.SelectedIndex = Array.IndexOf(FixtureProfile.AllRoles, roles[i]);
+            box.SelectedIndex = Array.IndexOf(FixtureProfile.AllRoles, role);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, $"Kanal {i + 1}");
             box.SelectionChanged += (_, _) =>
             {
                 if (_devUpdating || box.SelectedIndex < 0) return;
                 var rs = d.Roles;
-                rs[idx] = FixtureProfile.AllRoles[box.SelectedIndex];
+                var nr = FixtureProfile.AllRoles[box.SelectedIndex];
+                rs[idx] = nr;
                 d.Code = FixtureProfile.Code(rs);
-                _devUpdating = true;
-                DevType.SelectedItem = d.TypeName;
-                _devUpdating = false;
+                var e = d.Extra(idx);
+                if (nr == ChannelRole.Switch) { e = d.ExtraFor(idx); e.On ??= 255; e.Off ??= 0; }
+                else if (e != null) { e.On = null; e.Off = null; }
+                if (nr == ChannelRole.Select) { e = d.ExtraFor(idx); e.Options ??= new() { new() { Name = "Aus", Value = 0 }, new() { Name = "An", Value = 255 } }; }
+                else if (e != null) e.Options = null;
+                CleanExtras(d);
+                UpdateTypeBox(d);
                 DeviceChanged(d);
+                BuildRoleRows(d);
             };
             Grid.SetColumn(box, 1);
             g.Children.Add(box);
-            DevRoles.Children.Add(g);
+
+            if (!FixtureProfile.IsColorRole(role))
+            {
+                var name = new TextBox
+                {
+                    Text = x?.Name ?? "", VerticalAlignment = VerticalAlignment.Center,
+                    PlaceholderText = role switch
+                    {
+                        ChannelRole.None => "Name, z. B. Pan, Lüfter", ChannelRole.Switch => "Name, z. B. Nebel",
+                        ChannelRole.Select => "Name, z. B. Programm", _ => "Eigener Name (optional)"
+                    }
+                };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, $"Name Kanal {i + 1}");
+                name.TextChanged += (_, _) =>
+                {
+                    if (_devUpdating) return;
+                    d.ExtraFor(idx).Name = string.IsNullOrWhiteSpace(name.Text) ? null : name.Text.Trim();
+                    CleanExtras(d);
+                    UpdateTypeBox(d);
+                    DeviceChanged(d);
+                };
+                Grid.SetColumn(name, 2);
+                g.Children.Add(name);
+            }
+
+            var del = new Button { Content = new FontIcon { Glyph = "\ue711", FontSize = 12 }, Padding = new Thickness(8), VerticalAlignment = VerticalAlignment.Center, IsEnabled = d.Channels > 1 };
+            ToolTipService.SetToolTip(del, "Kanal entfernen (die folgenden rücken nach)");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(del, $"Kanal {i + 1} entfernen");
+            del.Click += (_, _) =>
+            {
+                d.RemoveChannel(idx);
+                ShowDeviceEditor(d);
+                DeviceChanged(d);
+            };
+            Grid.SetColumn(del, 3);
+            g.Children.Add(del);
+            block.Children.Add(g);
+
+            if (role == ChannelRole.Switch)
+            {
+                var e = d.ExtraFor(idx);
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(84, 0, 0, 0) };
+                var onBox = ValueBox("DMX-Wert bei An", e.OnValue);
+                var offBox = ValueBox("DMX-Wert bei Aus", e.OffValue);
+                onBox.ValueChanged += (_, a) => { if (!double.IsNaN(a.NewValue)) { e.On = (int)a.NewValue; DeviceChanged(d); } };
+                offBox.ValueChanged += (_, a) => { if (!double.IsNaN(a.NewValue)) { e.Off = (int)a.NewValue; DeviceChanged(d); } };
+                row.Children.Add(onBox);
+                row.Children.Add(offBox);
+                block.Children.Add(row);
+            }
+            else if (role == ChannelRole.Select)
+            {
+                var e = d.ExtraFor(idx);
+                e.Options ??= new();
+                var list = new StackPanel { Spacing = 6, Margin = new Thickness(84, 0, 0, 0) };
+                list.Children.Add(new TextBlock { Text = "Feste Werte (Name und DMX-Wert, z. B. aus dem Handbuch)", FontSize = 12, Opacity = 0.7 });
+                for (int k = 0; k < e.Options.Count; k++)
+                {
+                    var o = e.Options[k];
+                    var og = new Grid { ColumnSpacing = 8 };
+                    og.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    og.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    og.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    var on = new TextBox { Text = o.Name, PlaceholderText = "Name" };
+                    on.TextChanged += (_, _) => { o.Name = on.Text; DeviceChanged(d); };
+                    og.Children.Add(on);
+                    var ov = new NumberBox { Minimum = 0, Maximum = 255, Value = o.Value, Width = 110, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+                    ov.ValueChanged += (_, a) => { if (!double.IsNaN(a.NewValue)) { o.Value = (int)a.NewValue; DeviceChanged(d); } };
+                    Grid.SetColumn(ov, 1);
+                    og.Children.Add(ov);
+                    var od = new Button { Content = new FontIcon { Glyph = "\ue711", FontSize = 11 }, Padding = new Thickness(7) };
+                    ToolTipService.SetToolTip(od, "Wert entfernen");
+                    od.Click += (_, _) => { e.Options.Remove(o); DeviceChanged(d); BuildRoleRows(d); };
+                    Grid.SetColumn(od, 2);
+                    og.Children.Add(od);
+                    list.Children.Add(og);
+                }
+                var add = new Button { Content = "Wert hinzufügen" };
+                add.Click += (_, _) =>
+                {
+                    int next = e.Options.Count == 0 ? 0 : Math.Min(255, e.Options.Max(o => o.Value) + 1);
+                    e.Options.Add(new ChannelOption { Name = "", Value = next });
+                    DeviceChanged(d);
+                    BuildRoleRows(d);
+                };
+                list.Children.Add(add);
+                block.Children.Add(list);
+            }
+            DevRoles.Children.Add(block);
         }
+    }
+
+    /// <summary>Drops extras that no longer hold anything.</summary>
+    private static void CleanExtras(Device d)
+        => d.Extras.RemoveAll(e => string.IsNullOrWhiteSpace(e.Name) && e.On == null && e.Off == null && e.Options == null);
+
+    private void AppendBlock(Block b)
+    {
+        var d = _editDev;
+        if (d == null) return;
+        if (!d.Append(b)) { ShowInfo($"Ein Gerät kann höchstens {Device.MaxChannels} Kanäle haben.", InfoBarSeverity.Warning); return; }
+        ShowDeviceEditor(d);
+        DeviceChanged(d);
     }
 
     private void UpdateDevInfo(Device d)
     {
-        DevRangeText.Text = $"Belegt {d.ChannelText}. Die Startadresse ist die, die am Gerät eingestellt ist.";
+        DevRangeText.Text = $"Belegt {d.ChannelText} ({d.TypeName}). Die Startadresse ist die, die am Gerät eingestellt ist.";
         var o = _devices.Where(d.Overlaps).Select(x => x.Name).ToList();
         DevOverlap.IsOpen = o.Count > 0;
         DevOverlap.Message = o.Count > 0 ? $"{d.ChannelText} überschneidet sich mit {string.Join(", ", o)}." : "";
@@ -541,10 +784,8 @@ public sealed partial class MainWindow
     {
         if (_devUpdating || _editDev == null) return;
         var preset = FixtureProfile.Presets.FirstOrDefault(p => p.Name == DevType.SelectedItem as string);
-        if (preset.Name == null) return; // "Eigene Belegung": edit the channel list below
-        _editDev.Code = preset.Code;
-        if (preset.Code.Length > 0) _editDev.Channels = preset.Code.Length;
-        _editDev.Clamp();
+        if (preset == null) return; // "Eigene Belegung": edit the channel list below
+        _editDev.ApplyPreset(preset);
         ShowDeviceEditor(_editDev);
         DeviceChanged(_editDev);
     }
@@ -569,7 +810,7 @@ public sealed partial class MainWindow
 
     private void DevAdd_Click(object sender, RoutedEventArgs e)
     {
-        var d = Device.New(_devices);
+        var d = Device.New(_devices, _editDev ?? _devices.LastOrDefault());
         _devices.Add(d);
         SaveDevices();
         RefreshDeviceList(d);

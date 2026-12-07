@@ -1,7 +1,39 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A lamp or other DMX device: name, start address and channel layout. Stored in the app only –
+/// Extra settings of one channel: own name, on/off value of a switch, entries of a selection.
+struct ChannelExtra: Codable, Hashable {
+    var ch: Int
+    var name: String? = nil
+    var on: Int? = nil
+    var off: Int? = nil
+    var options: [ChannelOption]? = nil
+
+    var onValue: Int { on ?? 255 }
+    var offValue: Int { off ?? 0 }
+    var isEmpty: Bool { (name ?? "").trimmingCharacters(in: .whitespaces).isEmpty && on == nil && off == nil && options == nil }
+
+    mutating func clamp() {
+        if let v = on { on = min(max(v, 0), 255) }
+        if let v = off { off = min(max(v, 0), 255) }
+        if let o = options { options = o.map { ChannelOption(name: $0.name, value: min(max($0.value, 0), 255)) } }
+    }
+}
+
+struct ChannelOption: Codable, Hashable {
+    var name: String
+    var value: Int
+}
+
+/// A device type or building block: channel code plus extras (channel index relative to the block).
+struct Block {
+    let name: String
+    let code: String
+    let extras: [ChannelExtra]
+    init(_ name: String, _ code: String, _ extras: [ChannelExtra] = []) { self.name = name; self.code = code; self.extras = extras }
+}
+
+/// A lamp, fog machine or other DMX device: name, start address and channel layout. Stored in the app only –
 /// the console just has 192 channels per scene.
 struct Device: Codable, Identifiable, Hashable {
     static let maxChannels = 32
@@ -13,18 +45,105 @@ struct Device: Codable, Identifiable, Hashable {
     var channels: Int
     /// One letter per channel (see FixtureProfile), trailing "other" channels left out.
     var code: String
+    /// Names, switch values and selection entries per channel (0-based).
+    var extras: [ChannelExtra] = []
+
+    enum CodingKeys: String, CodingKey { case id, name, address, channels, code, extras }
+
+    init(id: UUID = UUID(), name: String, address: Int, channels: Int, code: String, extras: [ChannelExtra] = []) {
+        self.id = id; self.name = name; self.address = address; self.channels = channels; self.code = code; self.extras = extras
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        address = try c.decodeIfPresent(Int.self, forKey: .address) ?? 1
+        channels = try c.decodeIfPresent(Int.self, forKey: .channels) ?? 1
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+        extras = try c.decodeIfPresent([ChannelExtra].self, forKey: .extras) ?? []
+    }
 
     var base: Int { address - 1 }
     var lastAddress: Int { address + channels - 1 }
     var roles: [ChannelRole] { FixtureProfile.parse(code, count: channels) }
-    var typeName: String { FixtureProfile.presetName(code) }
+    var typeName: String { FixtureProfile.typeName(self) }
     var channelText: String { channels == 1 ? "DMX \(address)" : "DMX \(address)–\(lastAddress)" }
 
     func overlaps(_ o: Device) -> Bool { o.id != id && address <= o.lastAddress && o.address <= lastAddress }
 
+    func extra(_ ch: Int) -> ChannelExtra? { extras.first { $0.ch == ch } }
+
+    /// Changes the extras of one channel (created if missing, removed again when empty).
+    mutating func editExtra(_ ch: Int, _ change: (inout ChannelExtra) -> Void) {
+        var e = extra(ch) ?? ChannelExtra(ch: ch)
+        change(&e)
+        extras.removeAll { $0.ch == ch }
+        if !e.isEmpty { extras.append(e); extras.sort { $0.ch < $1.ch } }
+    }
+
+    func hasName(_ ch: Int) -> Bool { !(extra(ch)?.name ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Name shown for one channel: its own name, else the role.
+    func label(_ ch: Int, _ role: ChannelRole) -> String {
+        if hasName(ch), let n = extra(ch)?.name { return n.trimmingCharacters(in: .whitespaces) }
+        switch role {
+        case .none: return "Kanal \(ch + 1)"
+        case .toggle: return "Schalter"
+        case .select: return "Auswahl"
+        default: return role.name
+        }
+    }
+
     mutating func clamp() {
+        code = FixtureProfile.normalize(code)
         channels = min(max(channels, 1), Device.maxChannels)
         address = min(max(address, 1), Dc192Image.channels - channels + 1)
+        var seen = Set<Int>()
+        extras = extras.filter { $0.ch >= 0 && $0.ch < channels && seen.insert($0.ch).inserted }.sorted { $0.ch < $1.ch }
+        for i in extras.indices { extras[i].clamp() }
+    }
+
+    mutating func applyPreset(_ p: Block) {
+        code = p.code
+        if !p.code.isEmpty { channels = p.code.count }
+        extras = p.extras
+        clamp()
+    }
+
+    /// Appends a building block (e.g. RGB to a fog machine). False if the device would get too many channels.
+    @discardableResult mutating func append(_ b: Block) -> Bool {
+        guard channels + b.code.count <= Device.maxChannels else { return false }
+        var c = FixtureProfile.code(roles)
+        while c.count < channels { c += "-" }
+        code = c + b.code
+        extras += b.extras.map { var e = $0; e.ch += channels; return e }
+        channels += b.code.count
+        clamp()
+        return true
+    }
+
+    mutating func removeChannel(_ ch: Int) {
+        guard channels > 1, ch >= 0, ch < channels else { return }
+        var rs = roles
+        rs.remove(at: ch)
+        code = FixtureProfile.code(rs)
+        extras = extras.filter { $0.ch != ch }.map { var e = $0; if e.ch > ch { e.ch -= 1 }; return e }
+        channels -= 1
+        clamp()
+    }
+
+    /// "On": colour, dimmer and unnamed channels to 255 (strobe, switches, selections untouched).
+    /// "Off": everything to 0, switches to their off value.
+    func setAll(_ scene: inout [UInt8], on: Bool) {
+        let rs = roles
+        for i in 0..<channels where base + i < scene.count {
+            if on {
+                if rs[i].isColor || rs[i] == .dimmer || (rs[i] == .none && !hasName(i)) { scene[base + i] = 255 }
+            } else {
+                scene[base + i] = rs[i] == .toggle ? UInt8(extra(i)?.offValue ?? 0) : 0
+            }
+        }
     }
 
     /// Lowest start address where `channels` channels are still free (1 if none).
@@ -34,9 +153,26 @@ struct Device: Codable, Identifiable, Hashable {
         return 1
     }
 
-    static func new(in list: [Device]) -> Device {
-        let code = "DRGBS"
-        return Device(name: "Gerät \(list.count + 1)", address: freeAddress(in: list, channels: code.count), channels: code.count, code: code)
+    /// New device with the layout of `like` (the previous device) or Dimmer + RGB + Strobe.
+    static func new(in list: [Device], like: Device? = nil) -> Device {
+        var d = like ?? Device(name: "", address: 1, channels: 5, code: "DRGBS")
+        d.id = UUID()
+        d.name = nextName(in: list, after: like?.name)
+        d.address = freeAddress(in: list, channels: d.channels)
+        return d
+    }
+
+    /// "PAR 3" → "PAR 4", "Nebelmaschine" → "Nebelmaschine 2"; never a name already in use.
+    static func nextName(in list: [Device], after previous: String?) -> String {
+        let prev = (previous ?? "").trimmingCharacters(in: .whitespaces)
+        var stem = "Gerät ", n = list.count + 1
+        if let r = prev.range(of: "[0-9]+$", options: .regularExpression), let num = Int(prev[r]) {
+            stem = String(prev[..<r.lowerBound]); n = num + 1
+        } else if !prev.isEmpty {
+            stem = prev + " "; n = 2
+        }
+        while list.contains(where: { $0.name.caseInsensitiveCompare(stem + "\(n)") == .orderedSame }) { n += 1 }
+        return stem + "\(n)"
     }
 
     static func load(legacyProfiles: [String]?) -> [Device] {
@@ -64,7 +200,7 @@ struct Device: Codable, Identifiable, Hashable {
 /// Export file shared with the Windows app ("dc192-geraete.json").
 struct DeviceFile: Codable {
     var format = "dc192-devices"
-    var version = 1
+    var version = 2
     var devices: [Device]
 
     static func decode(_ data: Data) throws -> [Device] {
@@ -73,7 +209,6 @@ struct DeviceFile: Codable {
         return list.map { d in
             var d = d
             if d.name.trimmingCharacters(in: .whitespaces).isEmpty { d.name = "Gerät" }
-            d.code = FixtureProfile.normalize(d.code)
             d.clamp()
             return d
         }
@@ -197,7 +332,7 @@ struct DevicesView: View {
         imported = []
     }
 
-    private func add() { editTarget = DeviceEditTarget(device: .new(in: state.devices), isNew: true) }
+    private func add() { editTarget = DeviceEditTarget(device: state.newDevice(), isNew: true) }
 
     private func row(_ d: Device, index: Int) -> some View {
         HStack(spacing: 12) {
@@ -262,6 +397,7 @@ struct DeviceEditor: View {
     @State var draft: Device
     let isNew: Bool
     @State private var confirmDelete = false
+    @State private var tooMany = false
 
     private var overlapping: [Device] { state.devices.filter(draft.overlaps) }
 
@@ -273,12 +409,8 @@ struct DeviceEditor: View {
                 }
                 Section {
                     Menu {
-                        ForEach(FixtureProfile.presets, id: \.code) { p in
-                            Button(p.name) {
-                                draft.code = p.code
-                                if !p.code.isEmpty { draft.channels = p.code.count }
-                                draft.clamp()
-                            }
+                        ForEach(FixtureProfile.presets, id: \.name) { p in
+                            Button(p.name) { draft.applyPreset(p) }
                         }
                     } label: {
                         LabeledContent("Typ", value: draft.typeName)
@@ -305,20 +437,21 @@ struct DeviceEditor: View {
                     }
                 }
                 Section {
-                    ForEach(0..<draft.channels, id: \.self) { i in
-                        Picker(selection: role(i)) {
-                            ForEach(ChannelRole.allCases) { Text($0.name).tag($0) }
-                        } label: {
-                            HStack {
-                                Text("Kanal \(i + 1)")
-                                Text("DMX \(draft.address + i)").font(.caption).foregroundStyle(.secondary)
-                            }
+                    ForEach(0..<draft.channels, id: \.self) { i in channelRow(i) }
+                        .onDelete { set in
+                            for i in set.sorted(by: >) { draft.removeChannel(i) }
                         }
+                    Menu {
+                        ForEach(FixtureProfile.blocks, id: \.name) { b in
+                            Button(b.name) { if !draft.append(b) { tooMany = true } }
+                        }
+                    } label: {
+                        Label("Baustein anhängen", systemImage: "plus.rectangle.on.rectangle")
                     }
                 } header: {
                     Text("Kanalbelegung")
                 } footer: {
-                    Text("Wie im Handbuch des Geräts. Wiederholen sich Farben (z. B. RGBW RGBW …), bekommt jedes Segment einen eigenen Farbwähler. Kanäle mit „Allgemein“ stellst du mit einem Regler ein.")
+                    Text("Wie im Handbuch des Geräts. Kombinierte Geräte (z. B. Nebelmaschine mit Licht) setzt du mit „Baustein anhängen“ zusammen; wischen entfernt einen Kanal. Wiederholen sich Farben (RGBW RGBW …), bekommt jedes Segment einen eigenen Farbwähler. Regler mit eigenem Namen, Schalter und Auswahl stehen direkt auf der Gerätekarte.")
                 }
                 if !isNew {
                     Section {
@@ -340,6 +473,7 @@ struct DeviceEditor: View {
                 }
             }
             .onChange(of: draft.channels) { draft.clamp() }
+            .alert("Höchstens \(Device.maxChannels) Kanäle pro Gerät", isPresented: $tooMany) { Button("OK") {} }
             .confirmationDialog("„\(draft.name)“ löschen?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Löschen", role: .destructive) {
                     state.devices.removeAll { $0.id == draft.id }
@@ -351,25 +485,109 @@ struct DeviceEditor: View {
         }
     }
 
-    private func role(_ i: Int) -> Binding<ChannelRole> {
+    /// Role, own name and, for switches and selections, their DMX values.
+    @ViewBuilder private func channelRow(_ i: Int) -> some View {
+        let role = draft.roles[i]
+        VStack(alignment: .leading, spacing: 10) {
+            Picker(selection: roleBinding(i)) {
+                ForEach(ChannelRole.allCases) { Text($0.name).tag($0) }
+            } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Kanal \(i + 1)")
+                    Text("DMX \(draft.address + i)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !role.isColor {
+                TextField(namePrompt(role), text: nameBinding(i))
+                    .textFieldStyle(.roundedBorder)
+            }
+            if role == .toggle {
+                HStack(spacing: 16) {
+                    valueField("An", value: Binding(get: { draft.extra(i)?.onValue ?? 255 }, set: { v in draft.editExtra(i) { $0.on = v } }))
+                    valueField("Aus", value: Binding(get: { draft.extra(i)?.offValue ?? 0 }, set: { v in draft.editExtra(i) { $0.off = v } }))
+                }
+            }
+            if role == .select {
+                let opts = draft.extra(i)?.options ?? []
+                Text("Feste Werte (Name und DMX-Wert, z. B. aus dem Handbuch)").font(.caption).foregroundStyle(.secondary)
+                ForEach(opts.indices, id: \.self) { k in
+                    HStack(spacing: 8) {
+                        TextField("Name", text: Binding(get: { draft.extra(i)?.options?[safe: k]?.name ?? "" },
+                                                        set: { v in draft.editExtra(i) { if k < ($0.options?.count ?? 0) { $0.options![k].name = v } } }))
+                            .textFieldStyle(.roundedBorder)
+                        valueField("Wert", value: Binding(get: { draft.extra(i)?.options?[safe: k]?.value ?? 0 },
+                                                          set: { v in draft.editExtra(i) { if k < ($0.options?.count ?? 0) { $0.options![k].value = v } } }))
+                        Button("Wert entfernen", systemImage: "minus.circle.fill", role: .destructive) {
+                            draft.editExtra(i) { if k < ($0.options?.count ?? 0) { $0.options!.remove(at: k) } }
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                    }
+                }
+                Button("Wert hinzufügen", systemImage: "plus.circle") {
+                    draft.editExtra(i) { e in
+                        let next = min(255, (e.options?.map(\.value).max() ?? -1) + 1)
+                        e.options = (e.options ?? []) + [ChannelOption(name: "", value: next)]
+                    }
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func namePrompt(_ r: ChannelRole) -> String {
+        switch r {
+        case .none: return "Name, z. B. Pan, Lüfter"
+        case .toggle: return "Name, z. B. Nebel"
+        case .select: return "Name, z. B. Programm"
+        default: return "Eigener Name (optional)"
+        }
+    }
+
+    private func valueField(_ title: String, value: Binding<Int>) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            TextField("0", value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(max($0, 0), 255) }),
+                      format: .number.grouping(.never))
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 70)
+        }
+    }
+
+    private func nameBinding(_ i: Int) -> Binding<String> {
+        Binding(get: { draft.extra(i)?.name ?? "" }, set: { v in draft.editExtra(i) { $0.name = v.isEmpty ? nil : v } })
+    }
+
+    private func roleBinding(_ i: Int) -> Binding<ChannelRole> {
         Binding(get: { draft.roles[i] }, set: { r in
             var rs = draft.roles
             rs[i] = r
             draft.code = FixtureProfile.code(rs)
+            draft.editExtra(i) { e in
+                if r == .toggle { e.on = e.on ?? 255; e.off = e.off ?? 0 } else { e.on = nil; e.off = nil }
+                if r == .select { e.options = e.options ?? [ChannelOption(name: "Aus", value: 0), ChannelOption(name: "An", value: 255)] } else { e.options = nil }
+            }
         })
     }
 
     private func save() {
         var d = draft
         d.name = d.name.trimmingCharacters(in: .whitespaces)
-        d.code = FixtureProfile.normalize(d.code)
         d.clamp()
         var list = state.devices
         if let i = list.firstIndex(where: { $0.id == d.id }) { list[i] = d } else { list.append(d) }
         list.sort { $0.address < $1.address }
         state.devices = list
+        state.lastDeviceID = d.id
         dismiss()
     }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
 
 // MARK: - Scene controls
@@ -384,8 +602,7 @@ struct DeviceCard: View {
     init(device: Device, onEdit: @escaping () -> Void) {
         self.device = device
         self.onEdit = onEdit
-        let r = device.roles
-        _showChannels = State(initialValue: !FixtureProfile.hasColor(r) && !r.contains(.dimmer) && !r.contains(.strobe))
+        _showChannels = State(initialValue: !FixtureProfile.hasColor(device.roles) && DeviceCard.controls(device).isEmpty)
     }
 
     var body: some View {
@@ -400,8 +617,8 @@ struct DeviceCard: View {
                 Spacer(minLength: 8)
                 Menu {
                     Button("Gerät bearbeiten", systemImage: "pencil") { onEdit() }
-                    Button("Alle Kanäle voll", systemImage: "sun.max") { state.setAll(device, 255) }
-                    Button("Alle Kanäle aus", systemImage: "moon") { state.setAll(device, 0) }
+                    Button("Licht voll an", systemImage: "sun.max") { state.setAll(device, on: true) }
+                    Button("Alles aus", systemImage: "moon") { state.setAll(device, on: false) }
                 } label: {
                     Label("Mehr", systemImage: "ellipsis").labelStyle(.iconOnly).frame(width: 30, height: 30)
                 }
@@ -409,16 +626,24 @@ struct DeviceCard: View {
                 .buttonBorderShape(.circle)
             }
             if !segs.isEmpty { colorControls(roles, segs) }
-            ForEach(roles.indices.filter { roles[$0] == .dimmer || roles[$0] == .strobe }, id: \.self) { i in
-                ChannelSlider(channel: device.base + i, label: roles[i].name, tint: .accentColor)
+            ForEach(DeviceCard.controls(device), id: \.self) { i in
+                let ch = device.base + i
+                switch roles[i] {
+                case .toggle:
+                    ChannelSwitch(channel: ch, label: device.label(i, roles[i]), on: device.extra(i)?.onValue ?? 255, off: device.extra(i)?.offValue ?? 0)
+                case .select:
+                    ChannelChoice(channel: ch, label: device.label(i, roles[i]), options: device.extra(i)?.options ?? [])
+                default:
+                    ChannelSlider(channel: ch, label: device.label(i, roles[i]), tint: .accentColor)
+                }
             }
             DisclosureGroup(isExpanded: $showChannels) {
                 VStack(spacing: 6) {
                     ForEach(0..<device.channels, id: \.self) { i in
                         ChannelSlider(channel: device.base + i,
-                                      label: roles[i] == .none ? "Kanal \(i + 1)" : roles[i].name,
+                                      label: device.label(i, roles[i]),
                                       detail: "DMX \(device.address + i)",
-                                      tint: roles[i] == .none || roles[i] == .white ? .accentColor : roles[i].color)
+                                      tint: roles[i].isColor && roles[i] != .white ? roles[i].color : .accentColor)
                     }
                 }
                 .padding(.top, 6)
@@ -428,6 +653,14 @@ struct DeviceCard: View {
         }
         .padding(16)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 22))
+    }
+
+    /// Channels shown directly on the card: dimmer, strobe, switches, selections and named controls.
+    static func controls(_ d: Device) -> [Int] {
+        let roles = d.roles
+        return roles.indices.filter { i in
+            d.base + i < Dc192Image.channels && ([.dimmer, .strobe, .toggle, .select].contains(roles[i]) || (roles[i] == .none && d.hasName(i)))
+        }
     }
 
     @ViewBuilder private func colorControls(_ roles: [ChannelRole], _ segs: [[Int]]) -> some View {
@@ -459,6 +692,7 @@ struct ChannelSlider: View {
     let label: String
     var detail: String? = nil
     var tint: Color = .accentColor
+    var labelWidth: CGFloat = 104
 
     var body: some View {
         let v = state.image.channel(state.sceneIndex, channel)
@@ -467,7 +701,7 @@ struct ChannelSlider: View {
                 Text(label).font(.subheadline).lineLimit(1)
                 if let d = detail { Text(d).font(.caption2).foregroundStyle(.secondary) }
             }
-            .frame(width: 84, alignment: .leading)
+            .frame(width: labelWidth, alignment: .leading)
             Slider(value: Binding(get: { Double(v) },
                                   set: { state.image.setChannel(state.sceneIndex, channel, UInt8(max(0, min(255, $0.rounded())))) }),
                    in: 0...255)
@@ -476,6 +710,52 @@ struct ChannelSlider: View {
                 .accessibilityValue("\(v)")
             Text("\(v)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 .frame(width: 34, alignment: .trailing)
+        }
+    }
+}
+
+/// On/off switch for one channel: writes the configured on or off value; counts as on when nearer to the on value.
+struct ChannelSwitch: View {
+    @EnvironmentObject var state: AppState
+    let channel: Int
+    let label: String
+    let on: Int
+    let off: Int
+
+    var body: some View {
+        let v = Int(state.image.channel(state.sceneIndex, channel))
+        let isOn = abs(v - on) < abs(v - off)
+        Toggle(isOn: Binding(get: { isOn }, set: { state.image.setChannel(state.sceneIndex, channel, UInt8($0 ? on : off)) })) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(label).font(.subheadline).lineLimit(1)
+                Text("DMX \(channel + 1) · \(isOn ? "an" : "aus") (\(v))").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Named fixed values for one channel; any other value shows as "Wert n".
+struct ChannelChoice: View {
+    @EnvironmentObject var state: AppState
+    let channel: Int
+    let label: String
+    let options: [ChannelOption]
+
+    var body: some View {
+        let v = Int(state.image.channel(state.sceneIndex, channel))
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(label).font(.subheadline).lineLimit(1)
+                Text("DMX \(channel + 1)").font(.caption2).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Picker(label, selection: Binding(get: { v }, set: { state.image.setChannel(state.sceneIndex, channel, UInt8(min(max($0, 0), 255))) })) {
+                ForEach(options.indices, id: \.self) { k in
+                    Text(options[k].name.isEmpty ? "Wert \(options[k].value)" : options[k].name).tag(options[k].value)
+                }
+                if !options.contains(where: { $0.value == v }) { Text("Wert \(v)").tag(v) }
+            }
+            .pickerStyle(.menu)
         }
     }
 }
