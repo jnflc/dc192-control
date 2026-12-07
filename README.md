@@ -21,7 +21,7 @@ Szenen-Editor und Fernsteuerung für das DMX-Pult **Botex DC-192**. Es gibt eine
 |---|---|
 | `firmware/` | Bridge-Firmware für ESP32-C3 und ESP32-S3 (PlatformIO, Arduino): RS-485-Link, Bluetooth LE (Befehle + BLE-MIDI), WLAN, HTTP-API, mDNS, MIDI-Out, Einstellungen im Flash |
 | `windows/` | Windows-11-App (WinUI 3, .NET 8, entpackt/self-contained) |
-| `ios/` | iPadOS/iOS-App (SwiftUI, CoreBluetooth, CoreMIDI, Bonjour). Das Projekt wird mit XcodeGen erzeugt |
+| `ios/` | iPadOS/iOS-App (SwiftUI, CoreBluetooth, CoreMIDI, Bonjour), ab iPadOS 26. Das Projekt wird mit XcodeGen erzeugt und in GitHub Actions mit Xcode 27 gebaut |
 | `tools/` | Python-Werkzeuge (`dc192_link.py` für Lesen/Schreiben per Kommandozeile) |
 | `captures/` | erste Speicher-Sicherung des Pults (Referenz) |
 | `docs/` | Protokoll, Speicherformat, Hardware |
@@ -88,6 +88,7 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | iOS: Bluetooth + Bridge-Einstellungen | nur gebaut |
 | Farbwahl inkl. Segmente | Windows geprüft (Anzeige, Farbrad, Segmentleisten); iOS nur gebaut |
 | Diagnose, WLAN-Fehlergrund, Netzsuche (Firmware 3.2) | Firmware baut; Windows gegen nachgebaute Bridge geprüft (Status, Protokoll, Netzsuche, verständliche Fehlermeldungen); iOS nur gebaut; am echten C3 noch nicht getestet (muss neu geflasht werden) |
-| iPad: Tastatur ausblenden, kleine Fenster | nur gebaut (Tippen außerhalb eines Textfelds blendet die Tastatur aus; Szenen-, Geräte- und Live-Ansicht brechen in schmalen Fenstern um, Fader scrollen seitlich) |
+| iPad: Tastatur ausblenden, kleine Fenster | nur gebaut (Tippen außerhalb eines Textfelds blendet die Tastatur aus; die Ansichten brechen in schmalen Fenstern um) |
+| iPad: Geräte (v1.7) | nur gebaut, mit Xcode 27.2 / iOS-27-SDK. Geräte mit Name, DMX-Startadresse (1–192), 1–32 Kanälen und Kanalbelegung; Szenen-Seite mit Farbwählern und Reglern pro Gerät, einzelne Kanäle eingeklappt, freie Kanäle separat. Alte Lampentypen pro FIXTURE-Block werden beim ersten Start in Geräte übernommen. Mindestversion jetzt iPadOS 26. Windows-App hat noch die alten 12 festen Blöcke |
 
 Falls das Schreiben einmal abbricht, mit größerer Pause senden: `python tools/dc192_link.py COM6 write datei.bin` verwendet 50 ms, der serielle Befehl `SEND 200` 200 ms.
