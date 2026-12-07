@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Window
     x:Class="Dc192Control.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -22,19 +22,19 @@
         <NavigationView x:Name="Nav" Grid.Row="1" IsBackButtonVisible="Collapsed" IsSettingsVisible="False"
                         PaneDisplayMode="Auto" ExpandedModeThresholdWidth="1000" OpenPaneLength="220" SelectionChanged="Nav_SelectionChanged">
             <NavigationView.MenuItems>
-                <NavigationViewItem Content="Szenen" Tag="scenes" IsSelected="True">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9E9;" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
                 <NavigationViewItem Content="Geräte" Tag="devices">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE82F;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Live-Steuerung" Tag="control">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D6;" /></NavigationViewItem.Icon>
+                <NavigationViewItem Content="Szenen" Tag="scenes" IsSelected="True">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9E9;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Chases" Tag="chases">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B1;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Verbindung" Tag="connection">
+                <NavigationViewItem Content="Live-Steuerung" Tag="control">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D6;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Bridge" Tag="connection">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE703;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
@@ -271,7 +271,7 @@
                 <!-- ================= CONNECTION ================= -->
                 <ScrollViewer x:Name="ConnectionPage" Visibility="Collapsed">
                     <StackPanel Padding="24,12,24,24" Spacing="16" MaxWidth="760" HorizontalAlignment="Left">
-                        <TextBlock Text="Verbindung zur Bridge" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock Text="Bridge" Style="{StaticResource TitleTextBlockStyle}" />
                         <TextBlock TextWrapping="Wrap" Opacity="0.8"
                                    Text="Die Bridge (ESP32-C3 oder ESP32-S3) steckt in der vorderen „USB PORT“-Buchse des Pults (die in Wahrheit eine RS-485-Schnittstelle ist). Die App spricht mit ihr per Bluetooth, per WLAN oder – nur beim ESP32-S3 – per USB-Kabel am UART-Anschluss." />
                         <RadioButtons x:Name="ConnMode" Header="Verbindungsart" SelectedIndex="0" SelectionChanged="ConnMode_SelectionChanged">
@@ -295,6 +295,15 @@
                             <Button Content="Diagnose …" Click="Diagnose_Click" />
                         </StackPanel>
                         <TextBlock x:Name="ConnStatus" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontFamily="Consolas" />
+
+                        <!-- ===== firmware ===== -->
+                        <TextBlock Text="Firmware" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
+                        <TextBlock x:Name="FwInfo" TextWrapping="Wrap" Opacity="0.8" Text="Nicht verbunden. Sobald die App mit der Bridge verbunden ist, steht hier ihre Firmware-Version." />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="FwUpdateButton" Content="Firmware aktualisieren" Style="{StaticResource AccentButtonStyle}" Click="FwUpdate_Click" IsEnabled="False" />
+                            <Button x:Name="FwFileButton" Content="Andere Datei …" Click="FwFile_Click" IsEnabled="False" />
+                        </StackPanel>
+                        <ProgressBar x:Name="FwProgress" Maximum="1" Visibility="Collapsed" />
 
                         <!-- ===== bridge settings ===== -->
                         <TextBlock Text="Bridge-Einstellungen" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />

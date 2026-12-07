@@ -76,6 +76,9 @@ final class AppState: ObservableObject {
     @Published var transferProgress = 0.0
     @Published var transferStatus = ""
     @Published var transferRunning = false
+    @Published var firmwareUpdating = false
+    @Published var firmwareProgress = 0.0
+    @Published var firmwareText = ""
     private var transferTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
 
@@ -141,7 +144,7 @@ final class AppState: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard let self else { return }
-                if self.userDisconnected || self.transferRunning { continue }
+                if self.userDisconnected || self.transferRunning || self.firmwareUpdating { continue }
                 if self.mode == .wifi {
                     await self.refreshStatus()
                 } else if !self.ble.connected && self.bleDevice != nil {
@@ -204,6 +207,45 @@ final class AppState: ObservableObject {
             return
         }
         await refreshStatus()
+    }
+
+    /// Sends new firmware over the current connection, then waits for the bridge to come back.
+    func updateFirmware(_ fw: FirmwareFile) async {
+        firmwareUpdating = true
+        firmwareProgress = 0
+        firmwareText = "Übertrage Firmware \(fw.version) …"
+        log("Firmware-Update \(status?.fw ?? "?") → \(fw.version) (\(fw.source)) per \(mode.rawValue)")
+        defer { firmwareUpdating = false }
+        do {
+            try await bridge.updateFirmware(fw.data) { p in
+                Task { @MainActor in
+                    self.firmwareProgress = p
+                    self.firmwareText = "Übertrage Firmware \(fw.version) … \(Int(p * 100)) %"
+                }
+            }
+        } catch {
+            log("Firmware-Update fehlgeschlagen: \(error.localizedDescription)")
+            message = "Firmware-Update fehlgeschlagen: \(error.localizedDescription)"
+            return
+        }
+        log("Firmware übertragen, Bridge startet neu")
+        firmwareText = "Firmware übertragen. Die Bridge startet neu …"
+        status = nil
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        for _ in 0..<20 {
+            if mode == .wifi { await refreshStatus() }
+            else if ble.connected { await refreshStatus() }
+            else { startReconnect() }
+            if let s = status {
+                message = s.fw == fw.version
+                    ? "Die Bridge läuft jetzt mit Firmware \(fw.version)."
+                    : "Die Bridge meldet weiterhin Firmware \(s.fw). Sie hat die neue Firmware vermutlich nicht gestartet; Details unter Diagnose → Protokoll."
+                log("Nach dem Update: Firmware \(s.fw)")
+                return
+            }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+        }
+        message = "Die Firmware ist übertragen, aber die Bridge meldet sich noch nicht. Die App verbindet sich automatisch, sobald sie wieder da ist."
     }
 
     func load(bytes: [UInt8]) -> Bool {

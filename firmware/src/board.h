@@ -5,6 +5,7 @@
 
 #if CONFIG_IDF_TARGET_ESP32S3
   #define BOARD_NAME "ESP32-S3"
+  #define BOARD_KEY "s3"                  // firmware file dc192-bridge-s3-*.bin
   static const int PIN_USB_DM = 19;       // native USB D-  -> console B
   static const int PIN_USB_DP = 20;       // native USB D+  -> console A
   static const int PIN_BOOT_BTN = 0;
@@ -14,6 +15,7 @@
   #define HAS_LEVEL_ADC 1
 #elif CONFIG_IDF_TARGET_ESP32C3
   #define BOARD_NAME "ESP32-C3"
+  #define BOARD_KEY "c3"
   static const int PIN_USB_DM = 18;
   static const int PIN_USB_DP = 19;
   static const int PIN_BOOT_BTN = 9;

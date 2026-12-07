@@ -86,6 +86,18 @@ python -m esptool --chip esp32c3 write_flash 0x0 dc192-bridge-c3-merged.bin
 
 **ESP32-C3 erneut flashen:** Die Firmware gibt die USB-Pins für das Pult frei, deshalb erscheint der C3 im Betrieb nicht mehr als COM-Port. Zum Flashen BOOT gedrückt halten, das Board an den PC stecken, BOOT loslassen. Dann ist der Bootloader-Port da.
 
+Das „merged“-Abbild überschreibt auch den Einstellungsbereich (NVS, 0x9000–0xDFFF). Wer die Einstellungen behalten will, schreibt die Teile einzeln:
+
+```powershell
+python -m esptool --chip esp32c3 write_flash 0x0 bootloader.bin 0x8000 partitions.bin 0xe000 boot_app0.bin 0x10000 firmware.bin
+```
+
+### Update über die App (ab Firmware 3.3)
+
+Ab 3.3 hat der C3 zwei App-Bereiche (`min_spiffs.csv`, je 1,9 MB; vorher `huge_app.csv` ohne Update-Platz), der S3 hatte sie schon (`default_16MB.csv`). Die Apps enthalten die passende `…-app.bin` und spielen sie auf der Seite „Bridge“ per WLAN (`POST /api/update`), USB oder Bluetooth (`OTA`-Befehle) auf. Die Bridge prüft das Abbild (Prüfsumme, Chiptyp) erst am Ende und startet nur dann neu; bei Abbruch läuft die alte Firmware weiter. Firmware-Dateien tragen die Kennung `DC192-FW:<version>:<c3|s3>;`, daran erkennen die Apps Version und Board.
+
+Einmalig nötig: der Umstieg von Firmware vor 3.3 per USB (C3 wegen der neuen Partitionstabelle mit allen Teilen, S3 reicht `firmware.bin` an 0x10000).
+
 ## Befehle (Zeilenende `\n`)
 
 Über Bluetooth (Dienst unten) und beim S3 zusätzlich über den UART-Anschluss mit 921 600 Baud.
@@ -108,6 +120,10 @@ python -m esptool --chip esp32c3 write_flash 0x0 dc192-bridge-c3-merged.bin
 | `FEED <text>` | Test: Text so einspeisen, als käme er vom Pult |
 | `LOG` | Ereignisprotokoll der Bridge (`# L …`-Zeilen, dann `# LOG END`) |
 | `WIFISCAN` | WLAN-Netze in Reichweite (`# SCAN [{"ssid","rssi","ch","open"},…]` oder `# ERR scan: …`) |
+| `OTA BEGIN <größe>` | Firmware-Update starten (`# OK ota begin` / `# ERR ota: …`), ab 3.3 |
+| `OTA W <offset hex> <hex>` | bis 512 Byte schreiben, Offset muss lückenlos folgen (`# OK ota <offset>`) |
+| `OTA END` | Abbild prüfen, als Startabbild setzen und neu starten (`# OK ota end`) |
+| `OTA ABORT` | Update abbrechen |
 
 Ereignisse: `# EV rx n idx`, `# EV rxend n komplett`, `# EV tx pos gesamt`, `# EV txend pos ok`.
 
@@ -141,6 +157,7 @@ Die Bridge bietet eine MTU bis 517 Byte an. Keine Kopplung nötig. Beide Apps ve
 | POST | `/api/wifi` | `ssid=…&pass=…` (alt), danach Neustart |
 | GET | `/api/log` | Ereignisprotokoll (Text) |
 | GET | `/api/scan` | WLAN-Netze in Reichweite (JSON; 409 mit Meldung, während ans Pult gesendet wird) |
+| POST | `/api/update` | Body = Firmware (`…-app.bin`), ab 3.3; danach Neustart. `/api/status` meldet `"ota":true` und `"board_key"` |
 
 ## Diagnose (ab Firmware 3.2)
 

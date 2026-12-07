@@ -60,7 +60,13 @@ BRIDGE
 • Bluetooth: „Suchen“, Bridge wählen, „Verbinden“. Braucht Bluetooth am PC. Keine Kopplung nötig.
 • WLAN: Ohne Heimnetz spannt die Bridge „DC192-Bridge“ auf (Passwort dc192bridge, http://192.168.4.1). Im Heimnetz ist sie als http://dc192.local erreichbar; dort gibt es auch eine Weboberfläche.
 • USB (nur ESP32-S3): Kabel am UART-Anschluss (CH343, z. B. COM6).
-• Bridge-Einstellungen (Seite „Verbindung“): Bluetooth und WLAN einzeln an/aus, Namen, Heimnetz, eigenes Netz, Hostname, Sendepause, Baudrate, MIDI-Pin. Nach dem Speichern startet die Bridge neu und die App verbindet sich wieder. Beide Funkwege gleichzeitig aus geht nicht. „Netze suchen“ listet die WLANs in Reichweite der Bridge. „Diagnose …“ zeigt Status, Protokoll der Bridge und der App (z. B. warum das Heimnetz nicht verbindet) und kopiert alles in die Zwischenablage.
+• Bridge-Einstellungen (Seite „Bridge“): Bluetooth und WLAN einzeln an/aus, Namen, Heimnetz, eigenes Netz, Hostname, Sendepause, Baudrate, MIDI-Pin. Nach dem Speichern startet die Bridge neu und die App verbindet sich wieder. Beide Funkwege gleichzeitig aus geht nicht. „Netze suchen“ listet die WLANs in Reichweite der Bridge. „Diagnose …“ zeigt Status, Protokoll der Bridge und der App (z. B. warum das Heimnetz nicht verbindet) und kopiert alles in die Zwischenablage.
 • Notfall: BOOT-Taste der Bridge in den ersten 10 Sekunden nach dem Einstecken 1 Sekunde halten → WLAN (eigenes Netz) und Bluetooth wieder an.
+
+BRIDGE-FIRMWARE
+• Die App bringt die passende Bridge-Firmware mit. Auf der Seite „Bridge“ unter „Firmware“ steht, welche Version in der Bridge läuft und welche in der App steckt. „Aktualisieren“ überträgt sie über die bestehende Verbindung: WLAN etwa 20 Sekunden, USB etwa eine halbe Minute, Bluetooth 2 bis 4 Minuten. Danach startet die Bridge neu und die App verbindet sich wieder. Die Einstellungen bleiben erhalten.
+• Bricht die Übertragung ab oder ist die Datei kaputt, läuft die bisherige Firmware einfach weiter. Die Bridge prüft Prüfsumme und Chiptyp, bevor sie die neue Firmware startet.
+• „Andere Datei …“ spielt eine „dc192-bridge-c3-app.bin“ bzw. „…-s3-app.bin“ aus einem GitHub-Release auf (nicht die „…-merged.bin“).
+• Einmalig per USB-Kabel: Firmware vor 3.3 kann sich noch nicht selbst aktualisieren. ESP32-C3: aus dem Pult ziehen, BOOT-Taste halten und per USB an den PC stecken, dann „dc192-bridge-c3-merged.bin“ an Adresse 0x0 schreiben (z. B. mit dem Browser-Tool esptool-js). Dabei gehen die Bridge-Einstellungen verloren; WLAN danach per Bluetooth neu eintragen. ESP32-S3: am UART-Anschluss „dc192-bridge-s3-app.bin“ an Adresse 0x10000 schreiben, die Einstellungen bleiben.
 """;
 }

@@ -10,3 +10,4 @@ ios/*.ipa
 *.user
 .vs/
 __pycache__/
+ios/DC192/Firmware/

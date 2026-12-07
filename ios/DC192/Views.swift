@@ -16,7 +16,7 @@ struct DC192App: App {
 }
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case scenes = "Szenen", devices = "Geräte", control = "Live", chases = "Chases", connection = "Verbindung", help = "Hilfe"
+    case scenes = "Szenen", devices = "Geräte", control = "Live", chases = "Chases", connection = "Bridge", help = "Hilfe"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -37,10 +37,10 @@ struct ContentView: View {
 
     var body: some View {
         TabView(selection: $selection) {
-            Tab(AppSection.scenes.rawValue, systemImage: AppSection.scenes.icon, value: .scenes) { NavigationStack { ScenesView() } }
             Tab(AppSection.devices.rawValue, systemImage: AppSection.devices.icon, value: .devices) { NavigationStack { DevicesView() } }
-            Tab(AppSection.control.rawValue, systemImage: AppSection.control.icon, value: .control) { NavigationStack { ControlView() } }
+            Tab(AppSection.scenes.rawValue, systemImage: AppSection.scenes.icon, value: .scenes) { NavigationStack { ScenesView() } }
             Tab(AppSection.chases.rawValue, systemImage: AppSection.chases.icon, value: .chases) { NavigationStack { ChasesView() } }
+            Tab(AppSection.control.rawValue, systemImage: AppSection.control.icon, value: .control) { NavigationStack { ControlView() } }
             Tab(AppSection.connection.rawValue, systemImage: AppSection.connection.icon, value: .connection) { NavigationStack { ConnectionView() } }
             Tab(AppSection.help.rawValue, systemImage: AppSection.help.icon, value: .help) { NavigationStack { HelpView() } }
         }
@@ -486,6 +486,7 @@ struct ConnectionView: View {
                     Text("Nicht verbunden").foregroundStyle(.secondary)
                 }
             }
+            FirmwareSection()
             Section {
                 NavigationLink("Bridge-Einstellungen") { BridgeSettingsView() }
                     .disabled(state.status == nil)
@@ -495,12 +496,89 @@ struct ConnectionView: View {
             }
         }
         .keyboardDoneButton()
-        .navigationTitle("Verbindung")
+        .navigationTitle("Bridge")
         .onAppear { if state.mode == .wifi { browser.start() } }
         .onDisappear { browser.stop(); state.ble.stopScan() }
         .onChange(of: state.mode) { _, m in
             if m == .wifi { state.ble.stopScan(); browser.start() } else { browser.stop() }
             Task { await state.autoConnect() }
+        }
+    }
+}
+
+/// Bridge firmware: versions and update over the current connection.
+private struct FirmwareSection: View {
+    @EnvironmentObject var state: AppState
+    @State private var pending: FirmwareFile?
+    @State private var picking = false
+
+    var body: some View {
+        Section {
+            if state.firmwareUpdating {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(state.firmwareText)
+                    ProgressView(value: state.firmwareProgress)
+                }
+            } else if let s = state.status {
+                let bundled = FirmwareFile.bundled(s.boardKey)
+                LabeledContent("In der Bridge", value: "\(s.fw) (\(s.board ?? "?"))")
+                if let b = bundled { LabeledContent("In dieser App", value: b.version) }
+                if s.ota != true {
+                    Text("Diese Firmware kann sich noch nicht selbst aktualisieren. Einmal per USB-Kabel flashen (Hilfe → Bridge-Firmware), danach geht jedes weitere Update hier.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    if let b = bundled {
+                        let c = FirmwareFile.compare(b.version, s.fw)
+                        Button(c > 0 ? "Auf \(b.version) aktualisieren" : "Erneut aufspielen") { pending = b }
+                            .disabled(c < 0)
+                        if c < 0 { Text("Die Bridge hat eine neuere Firmware als diese App.").font(.footnote).foregroundStyle(.secondary) }
+                    }
+                    Button("Andere Datei …") { picking = true }
+                }
+            } else {
+                Text("Nicht verbunden. Sobald die App mit der Bridge verbunden ist, steht hier ihre Firmware-Version.").foregroundStyle(.secondary)
+            }
+        } header: { Text("Firmware") }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
+            guard case let .success(url) = result else { return }
+            let ok = url.startAccessingSecurityScopedResource()
+            defer { if ok { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let fw = try FirmwareFile.parse([UInt8](try Data(contentsOf: url)), source: url.lastPathComponent)
+                pending = fw
+            } catch {
+                state.message = error.localizedDescription
+            }
+        }
+        .alert(pending.map { "Firmware \($0.version) aufspielen?" } ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            Button("Aktualisieren") {
+                guard let fw = pending else { return }
+                pending = nil
+                start(fw)
+            }
+            Button("Abbrechen", role: .cancel) { pending = nil }
+        } message: {
+            Text(confirmText)
+        }
+    }
+
+    private var confirmText: String {
+        guard let fw = pending, let s = state.status else { return "" }
+        let duration = state.mode == .ble ? "2 bis 4 Minuten" : "etwa 20 Sekunden"
+        let older = FirmwareFile.compare(fw.version, s.fw) < 0 ? " Achtung: \(fw.version) ist älter als die jetzige Version." : ""
+        return "Die Bridge (\(s.board ?? "?"), jetzt \(s.fw)) wird per \(state.mode.rawValue) aktualisiert und startet danach neu. Das dauert \(duration).\(older) Die App dabei geöffnet lassen und die Bridge nicht ausstecken. Die Einstellungen bleiben erhalten; bricht die Übertragung ab, läuft die bisherige Firmware weiter."
+    }
+
+    private func start(_ fw: FirmwareFile) {
+        guard let s = state.status else { return }
+        guard fw.board == s.boardKey else {
+            state.message = "Die Datei ist für \(FirmwareFile.boardName(fw.board)), die Bridge ist ein \(FirmwareFile.boardName(s.boardKey))."
+            return
+        }
+        Task {
+            UIApplication.shared.isIdleTimerDisabled = true
+            await state.updateFirmware(fw)
+            UIApplication.shared.isIdleTimerDisabled = false
         }
     }
 }
@@ -733,7 +811,7 @@ struct BridgeSettingsView: View {
             state.message = "Gespeichert, Bridge neu gestartet und wieder verbunden."
             await load()
         } else {
-            state.message = "Die Bridge ist neu gestartet. Automatisch wiederverbinden hat nicht geklappt – bitte auf der Seite „Verbindung“ neu verbinden."
+            state.message = "Die Bridge ist neu gestartet. Automatisch wiederverbinden hat nicht geklappt – bitte auf der Seite „Bridge“ neu verbinden."
             dismiss()
         }
     }
@@ -832,6 +910,10 @@ struct HelpView: View {
             }
             Section("Szenen") {
                 Text("30 Bänke × 8 Szenen mit je 192 DMX-Kanälen. „3·“ heißt: Szene im Pult leer. Die App speichert automatisch; jede gelesene Sicherung liegt in der Dateien-App unter „DC-192“.")
+            }
+            Section("Bridge-Firmware") {
+                Text("Die App bringt die passende Bridge-Firmware mit. Auf der Seite „Bridge“ unter „Firmware“ siehst du, welche Version in der Bridge läuft, und spielst die neue per WLAN (etwa 20 Sekunden) oder Bluetooth (2 bis 4 Minuten) auf. Danach startet die Bridge neu und die App verbindet sich wieder; die Einstellungen bleiben erhalten.")
+                Text("Bricht die Übertragung ab, läuft die bisherige Firmware weiter. Firmware vor 3.3 kann sich noch nicht selbst aktualisieren: einmal per USB-Kabel am PC flashen (Anleitung in der Hilfe der Windows-App).")
             }
             Section("Live-Steuerung (MIDI)") {
                 Text("Noten 0–11: Chase 1–12, 12–19: Szene 1–8, 20–49: Bank 1–30, 50 Audio, 51 Auto, 52 Blackout. Das Pult hört nur am DIN-Eingang MIDI IN (Schalter auf DMX). Die hintere USB-Buchse meldet im MIDI-Betrieb die Tastendrücke.")

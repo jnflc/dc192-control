@@ -30,4 +30,11 @@
     <Content Include="Assets\app.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\icon1024.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- Bridge firmware shipped with the app for updates (built by PlatformIO; CI copies the build artifact here). -->
+  <ItemGroup>
+    <Content Include="..\..\firmware\.pio\build\c3\firmware.bin" Link="Firmware\dc192-bridge-c3.bin" Condition="Exists('..\..\firmware\.pio\build\c3\firmware.bin')"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\firmware\.pio\build\s3\firmware.bin" Link="Firmware\dc192-bridge-s3.bin" Condition="Exists('..\..\firmware\.pio\build\s3\firmware.bin')"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -13,6 +13,7 @@ Szenen-Editor und Fernsteuerung für das DMX-Pult **Botex DC-192**. Es gibt eine
 - **Chase-Editor:** Steps aus Bank und Szene zusammenstellen, ganze Bänke einfügen, umsortieren, löschen. Format siehe [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Live-Steuerung per MIDI:** Bank, Szene, Chase, Audio, Auto, Blackout. Dazu ein MIDI-Monitor für die USB-MIDI-Buchse hinten.
 - **Bridge-Einstellungen aus den Apps:** Bluetooth und WLAN einzeln an/aus, Namen, Heimnetz, eigenes Netz, Hostname, Sendepause, Baudrate, MIDI-Pin. Siehe [docs/HARDWARE.md](docs/HARDWARE.md).
+- **Firmware-Update der Bridge aus den Apps** (Seite „Bridge“, ab Firmware 3.3): Die Apps bringen die passende Firmware mit und spielen sie per WLAN, USB oder Bluetooth auf.
 - **Sicherungen** als `.bin`-Dateien im Rohformat des Pults (64 KiB).
 
 ## Inhalt
@@ -91,6 +92,7 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | iPad: Tastatur ausblenden, kleine Fenster | nur gebaut (Tippen außerhalb eines Textfelds blendet die Tastatur aus; die Ansichten brechen in schmalen Fenstern um) |
 | iPad: Geräte (v1.7) | nur gebaut, mit Xcode 27.2 / iOS-27-SDK. Geräte mit Name, DMX-Startadresse (1–192), 1–32 Kanälen und Kanalbelegung; Szenen-Seite mit Farbwählern und Reglern pro Gerät, einzelne Kanäle eingeklappt, freie Kanäle separat. Alte Lampentypen pro FIXTURE-Block werden beim ersten Start in Geräte übernommen. Mindestversion jetzt iPadOS 26 |
 | Windows: Geräte (v1.8) | geprüft: Übernahme der alten Lampentypen, Gerät anlegen/umbenennen/Typ/Adresse, Überschneidungswarnung, Belegungsübersicht, Gerätekarten (Farbe, Helligkeit, Strobe, Einzelkanäle synchron), schmales Fenster. Export/Import der Geräteliste (gleiches JSON wie iPad) nur gebaut, nicht über die Dateiauswahl getestet |
+| Bridge-Seite und Firmware-Update (v1.10) | Firmware 3.3 baut für C3 und S3 (C3 jetzt mit zwei App-Bereichen). Windows: Update über WLAN gegen eine simulierte Bridge geprüft (Übertragung, Neustart abwarten, neu verbinden, Version erkannt); Seite „Bridge“ und neue Reihenfolge geprüft. Nicht geprüft: Update auf echter Hardware (die Bridge hat noch 3.1 und braucht einmal USB), Update per USB und Bluetooth, iPad nur gebaut |
 | Geräte erweitert (v1.9) | Windows geprüft (Testinstanz mit eigenem Datenordner `DC192_DATA_DIR`): Schalter (Nebel, An-Wert 200) und Auswahl auf der Karte, neues Gerät übernimmt Belegung und Namen („Nebelmaschine 2“), Baustein anhängen, Kanalart auf Auswahl umstellen, JSON mit `extras`, freie Kanäle in Spalten. iPad nur gebaut. Dateiformat jetzt Version 2 (`extras` pro Kanal); ältere App-Versionen verlieren beim Import die Kanäle X/L |
 
 Falls das Schreiben einmal abbricht, mit größerer Pause senden: `python tools/dc192_link.py COM6 write datei.bin` verwendet 50 ms, der serielle Befehl `SEND 200` 200 ms.

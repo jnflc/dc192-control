@@ -11,8 +11,17 @@ jobs:
   ios:
     # Xcode 27 / iOS 27 SDK: current system design (Liquid Glass) for tab bar, toolbars and controls.
     runs-on: xcode-27
+    needs: firmware
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dc192-bridge-firmware
+          path: fw
+      - name: Bundle bridge firmware (for updates from the app)
+        run: |
+          mkdir -p ios/DC192/Firmware
+          for t in c3 s3; do cp fw/dc192-bridge-$t-app.bin ios/DC192/Firmware/dc192-bridge-$t.bin; done
       - name: Select Xcode 27.2
         run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
       - name: Install XcodeGen
@@ -46,8 +55,17 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    needs: firmware
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dc192-bridge-firmware
+          path: fw
+      - name: Bundle bridge firmware (for updates from the app)
+        shell: bash
+        run: |
+          for t in c3 s3; do mkdir -p firmware/.pio/build/$t; cp fw/dc192-bridge-$t-app.bin firmware/.pio/build/$t/firmware.bin; done
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"

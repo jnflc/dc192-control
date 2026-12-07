@@ -25,6 +25,17 @@ struct BridgeStatus: Decodable {
     var heap: Int?
     var reset: String?
     var ap_ip: String?
+    // firmware 3.3+: can update itself (OTA)
+    var board_key: String?
+    var ota: Bool?
+
+    /// "c3" or "s3" (firmware files dc192-bridge-<key>-*.bin).
+    var boardKey: String {
+        if let k = board_key, !k.isEmpty { return k }
+        if board?.contains("C3") == true { return "c3" }
+        if board?.contains("S3") == true { return "s3" }
+        return ""
+    }
 
     /// Why the home network does not work (empty when connected or none configured).
     var wifiProblem: String? {
@@ -110,6 +121,94 @@ protocol BridgeTransport {
     func log() async throws -> String
     /// WLAN networks the bridge can see (firmware 3.2+).
     func scanWifi() async throws -> [WifiNetwork]
+    /// Writes new firmware (firmware 3.3+); the bridge restarts afterwards. `progress` is called with 0…1.
+    func updateFirmware(_ data: [UInt8], progress: @escaping (Double) -> Void) async throws
+}
+
+/// A bridge firmware file (the "app" image). Version and board come from the marker "DC192-FW:<version>:<board>;"
+/// that firmware 3.3+ carries. The app ships the firmware it was built with.
+struct FirmwareFile {
+    var data: [UInt8]
+    var version: String
+    var board: String
+    var source: String
+
+    static let tooOld = "Die Firmware der Bridge kann sich noch nicht selbst aktualisieren (ab Version 3.3). Einmal per USB-Kabel flashen, siehe Hilfe."
+
+    static func parse(_ data: [UInt8], source: String) throws -> FirmwareFile {
+        guard data.count >= 4096, data[0] == 0xE9 else { throw BridgeError.http("Das ist keine ESP32-Firmware.") }
+        if data.count > 0x9000 && data[0x8000] == 0xAA && data[0x8001] == 0x50 {
+            throw BridgeError.http("Das ist das komplette Abbild für den USB-Flash („…-merged.bin“). Für das Update über die App die Datei „…-app.bin“ nehmen.")
+        }
+        let marker = Array("DC192-FW:".utf8)
+        guard let i = find(marker, in: data) else { throw BridgeError.http("Das ist keine DC-192-Bridge-Firmware ab Version 3.3.") }
+        let start = i + marker.count
+        guard let end = data[start..<min(data.count, start + 64)].firstIndex(of: UInt8(ascii: ";")) else {
+            throw BridgeError.http("Versionskennung der Firmware unvollständig.")
+        }
+        let parts = String(decoding: data[start..<end], as: UTF8.self).split(separator: ":").map(String.init)
+        guard parts.count == 2 else { throw BridgeError.http("Versionskennung der Firmware unlesbar.") }
+        return FirmwareFile(data: data, version: parts[0], board: parts[1], source: source)
+    }
+
+    private static func find(_ needle: [UInt8], in hay: [UInt8]) -> Int? {
+        guard hay.count >= needle.count else { return nil }
+        let first = needle[0]
+        var i = 0
+        while i <= hay.count - needle.count {
+            if hay[i] == first && Array(hay[i..<i + needle.count]) == needle { return i }
+            i += 1
+        }
+        return nil
+    }
+
+    private static var cache: [String: FirmwareFile?] = [:]
+
+    /// Firmware shipped with the app for "c3" or "s3".
+    static func bundled(_ board: String) -> FirmwareFile? {
+        if let c = cache[board] { return c }
+        let f = loadBundled(board)
+        cache[board] = f
+        return f
+    }
+
+    private static func loadBundled(_ board: String) -> FirmwareFile? {
+        guard !board.isEmpty, let url = Bundle.main.url(forResource: "dc192-bridge-\(board)", withExtension: "bin"),
+              let d = try? Data(contentsOf: url) else { return nil }
+        return try? parse([UInt8](d), source: "in der App enthalten")
+    }
+
+    static func boardName(_ key: String) -> String { key == "c3" ? "ESP32-C3" : key == "s3" ? "ESP32-S3" : key }
+
+    /// Compares "3.2.0"-style versions numerically.
+    static func compare(_ a: String, _ b: String) -> Int {
+        let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
+        for k in 0..<max(x.count, y.count) {
+            let p = k < x.count ? x[k] : 0, q = k < y.count ? y[k] : 0
+            if p != q { return p < q ? -1 : 1 }
+        }
+        return 0
+    }
+}
+
+/// Fast uppercase hex for the line protocol.
+enum Hex {
+    private static let digits = Array("0123456789ABCDEF".utf8)
+    static func encode(_ b: ArraySlice<UInt8>) -> String {
+        var out = [UInt8]()
+        out.reserveCapacity(b.count * 2)
+        for v in b { out.append(digits[Int(v >> 4)]); out.append(digits[Int(v & 15)]) }
+        return String(decoding: out, as: UTF8.self)
+    }
+}
+
+/// Reports how much of an upload has been sent.
+private final class UploadProgress: NSObject, URLSessionTaskDelegate {
+    let report: (Double) -> Void
+    init(_ report: @escaping (Double) -> Void) { self.report = report }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        if totalBytesExpectedToSend > 0 { report(0.98 * Double(totalBytesSent) / Double(totalBytesExpectedToSend)) }
+    }
 }
 
 extension BridgeTransport {
@@ -248,6 +347,29 @@ struct BridgeClient: BridgeTransport {
         do { d = try await request("api/scan") }
         catch BridgeError.http(let m) where m.contains("not found") { throw BridgeError.http("Die Firmware der Bridge kann noch keine Netze suchen (Version 3.2 nötig).") }
         return try JSONDecoder().decode([WifiNetwork].self, from: d)
+    }
+
+    private static let uploadSession: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 240
+        c.waitsForConnectivity = false
+        return URLSession(configuration: c)
+    }()
+
+    func updateFirmware(_ data: [UInt8], progress: @escaping (Double) -> Void) async throws {
+        guard let url = URL(string: base.absoluteString + "api/update") else { throw BridgeError.http("Ungültige Adresse") }
+        var r = URLRequest(url: url)
+        r.httpMethod = "POST"
+        r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let pair: (Data, URLResponse)
+        do { pair = try await BridgeClient.uploadSession.upload(for: r, from: Data(data), delegate: UploadProgress(progress)) }
+        catch let e as URLError { throw BridgeError.http(explain(e)) }
+        let (body, resp) = pair
+        if let h = resp as? HTTPURLResponse, !(200..<300).contains(h.statusCode) {
+            if h.statusCode == 404 { throw BridgeError.http(FirmwareFile.tooOld) }
+            throw BridgeError.http(String(data: body, encoding: .utf8) ?? "HTTP \(h.statusCode)")
+        }
+        progress(1)
     }
 
     /// Network errors as a hint what to check.

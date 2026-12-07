@@ -376,6 +376,40 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
         }
     }
 
+    /// OTA BEGIN, then 512-byte "OTA W" lines (4 in flight, the bridge's Bluetooth buffer is 8 KB), then OTA END.
+    func updateFirmware(_ data: [UInt8], progress: @escaping (Double) -> Void) async throws {
+        func otaChecked(_ r: String) throws {
+            if r.hasPrefix("# ERR ota: ") { throw BridgeError.http(String(r.dropFirst(11))) }
+            _ = try checked(r)
+        }
+        try await locked {
+            let begin = try await command("OTA BEGIN \(data.count)", timeout: 20) { $0.hasPrefix("# OK ota begin") || $0.hasPrefix("# ERR") }
+            if begin.hasPrefix("# ERR") && !begin.hasPrefix("# ERR ota") { throw BridgeError.http(FirmwareFile.tooOld) }
+            try otaChecked(begin)
+            do {
+                try await withThrowingTaskGroup(of: String.self) { group in
+                    var inFlight = 0
+                    for off in stride(from: 0, to: data.count, by: 512) {
+                        let a = String(off, radix: 16, uppercase: true)
+                        let line = "OTA W \(a) " + Hex.encode(data[off..<min(off + 512, data.count)])
+                        group.addTask {
+                            try await self.command(line, timeout: 30) { $0 == "# OK ota \(a)" || $0.hasPrefix("# ERR") }
+                        }
+                        inFlight += 1
+                        if inFlight >= 4, let r = try await group.next() { try otaChecked(r); inFlight -= 1 }
+                        if off % 16384 == 0 { progress(Double(off) / Double(data.count)) }
+                    }
+                    for try await r in group { try otaChecked(r) }
+                }
+            } catch {
+                _ = try? await command("OTA ABORT", timeout: 5) { $0.hasPrefix("# OK ota abort") || $0.hasPrefix("# ERR") }
+                throw error
+            }
+            try otaChecked(try await command("OTA END", timeout: 30) { $0.hasPrefix("# OK ota end") || $0.hasPrefix("# ERR") })
+            progress(1)
+        }
+    }
+
     func startSend(gapMs: Int?) async throws {
         let line = gapMs.map { "SEND \($0)" } ?? "SEND"
         _ = try await locked { () async throws -> String in

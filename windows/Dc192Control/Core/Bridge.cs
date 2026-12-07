@@ -15,7 +15,8 @@ public sealed record BridgeStatus(
     string Firmware, bool ImageValid, int RxPackets, bool RxComplete, int RxIdleMs,
     int TxState, int TxPos, int TxTotal, string Wifi, string Ip, string Ssid,
     string Board = "", string Ble = "", string BleName = "", string Host = "",
-    string WifiError = "", int Rssi = 0, int UptimeS = 0, int Heap = 0, string Reset = "", string ApIp = "")
+    string WifiError = "", int Rssi = 0, int UptimeS = 0, int Heap = 0, string Reset = "", string ApIp = "",
+    string BoardKey = "", bool Ota = false)
 {
     /// <summary>Raw JSON as sent by the bridge (for the diagnostics view).</summary>
     public string Raw { get; init; } = "";
@@ -30,7 +31,7 @@ public sealed record BridgeStatus(
         return new BridgeStatus(S("fw"), B("image_valid"), I("rx_packets"), B("rx_complete"), I("rx_idle_ms"),
             I("tx_state"), I("tx_pos"), I("tx_total"), S("wifi"), S("ip"), S("ssid"),
             S("board"), S("ble"), S("ble_name"), S("host"),
-            S("wifi_error"), I("rssi"), I("uptime_s"), I("heap"), S("reset"), S("ap_ip")) { Raw = json };
+            S("wifi_error"), I("rssi"), I("uptime_s"), I("heap"), S("reset"), S("ap_ip"), S("board_key"), B("ota")) { Raw = json };
     }
 }
 
@@ -69,6 +70,8 @@ public interface IBridge : IDisposable
     Task<string> GetLogAsync(CancellationToken ct = default);
     /// <summary>WLAN networks the bridge can see (firmware 3.2+).</summary>
     Task<List<WifiNetwork>> ScanWifiAsync(CancellationToken ct = default);
+    /// <summary>Writes new firmware into the bridge (firmware 3.3+); the bridge restarts afterwards.</summary>
+    Task UpdateFirmwareAsync(byte[] firmware, IProgress<double>? progress = null, CancellationToken ct = default);
 }
 
 /// <summary>Line-based command protocol of the bridge (USB serial console and Bluetooth LE).</summary>
@@ -250,6 +253,44 @@ public abstract class LineBridge : IBridge
         return WifiNetwork.ParseList(r[7..]);
     }, ct);
 
+    /// <summary>Lines in flight during a firmware update (Bluetooth has a smaller receive buffer).</summary>
+    protected virtual int OtaWindow => 8;
+
+    private static void OtaCheck(string r)
+    {
+        if (r.StartsWith("# ERR ota: ")) throw new InvalidOperationException(r[11..]);
+        ThrowIfErr(r);
+    }
+
+    public Task UpdateFirmwareAsync(byte[] fw, IProgress<double>? progress = null, CancellationToken ct = default) => Locked(async () =>
+    {
+        var r = await CommandAsync($"OTA BEGIN {fw.Length}", l => l.StartsWith("# OK ota begin") || l.StartsWith("# ERR"), 15000, ct);
+        if (r.StartsWith("# ERR") && !r.StartsWith("# ERR ota"))
+            throw new InvalidOperationException("Die Firmware der Bridge kann sich noch nicht selbst aktualisieren (ab Version 3.3). Einmal per USB-Kabel flashen, siehe Hilfe.");
+        OtaCheck(r);
+        const int chunk = 512;
+        var pending = new Queue<Task<string>>();
+        try
+        {
+            for (int off = 0; off < fw.Length; off += chunk)
+            {
+                string a = off.ToString("X");
+                pending.Enqueue(Expect(l => l == "# OK ota " + a || l.StartsWith("# ERR"), 10000, "OTA", ct));
+                await WriteAsync($"OTA W {a} {Convert.ToHexString(fw, off, Math.Min(chunk, fw.Length - off))}\n", ct);
+                if (pending.Count >= OtaWindow) OtaCheck(await pending.Dequeue());
+                if (off % 16384 == 0) progress?.Report(off / (double)fw.Length);
+            }
+            while (pending.Count > 0) OtaCheck(await pending.Dequeue());
+        }
+        catch
+        {
+            try { await WriteAsync("OTA ABORT\n", CancellationToken.None); } catch { }
+            throw;
+        }
+        OtaCheck(await CommandAsync("OTA END", l => l.StartsWith("# OK ota end") || l.StartsWith("# ERR"), 20000, ct));
+        progress?.Report(1);
+    }, ct);
+
     public abstract void Dispose();
 }
 
@@ -397,6 +438,44 @@ public sealed class HttpBridge : IBridge
     }
 
     public Task RestartAsync(CancellationToken ct = default) => PostAsync("api/restart", null, ct);
+
+    public async Task UpdateFirmwareAsync(byte[] fw, IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        using var http = new HttpClient { BaseAddress = _http.BaseAddress, Timeout = TimeSpan.FromMinutes(4) };
+        HttpResponseMessage r;
+        try { r = await http.PostAsync("api/update", new ProgressContent(fw, progress), ct); }
+        catch (HttpRequestException ex) { throw new InvalidOperationException(Explain(ex), ex); }
+        var body = await r.Content.ReadAsStringAsync(ct);
+        if (r.StatusCode == System.Net.HttpStatusCode.NotFound)
+            throw new InvalidOperationException("Die Firmware der Bridge kann sich noch nicht selbst aktualisieren (ab Version 3.3). Einmal per USB-Kabel flashen, siehe Hilfe.");
+        if (!r.IsSuccessStatusCode) throw new InvalidOperationException(body);
+        progress?.Report(1);
+    }
+
+    /// <summary>Request body that reports how much has been sent.</summary>
+    private sealed class ProgressContent : HttpContent
+    {
+        private readonly byte[] _data;
+        private readonly IProgress<double>? _progress;
+
+        public ProgressContent(byte[] data, IProgress<double>? progress)
+        {
+            _data = data;
+            _progress = progress;
+            Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        }
+
+        protected override async Task SerializeToStreamAsync(System.IO.Stream stream, System.Net.TransportContext? context)
+        {
+            for (int o = 0; o < _data.Length; o += 8192)
+            {
+                await stream.WriteAsync(_data.AsMemory(o, Math.Min(8192, _data.Length - o)));
+                _progress?.Report(0.98 * (o + 8192) / _data.Length);
+            }
+        }
+
+        protected override bool TryComputeLength(out long length) { length = _data.Length; return true; }
+    }
 
     public void Dispose() => _http.Dispose();
 }

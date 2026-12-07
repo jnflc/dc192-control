@@ -36,6 +36,7 @@ public sealed class BleBridge : LineBridge
 
     public override string Description => $"Bluetooth ({_name})";
     protected override double TimeoutScale => 3;
+    protected override int OtaWindow => 4;
     public bool IsConnected => _dev.ConnectionStatus == BluetoothConnectionStatus.Connected;
     public event Action? Disconnected;
 

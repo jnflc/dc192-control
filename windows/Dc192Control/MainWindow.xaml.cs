@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -276,7 +276,7 @@ public sealed partial class MainWindow : Window
         if (_bridge != null) return true;
         if (await TryConnectAsync(false)) return true;
         Nav.SelectedItem = Nav.MenuItems.OfType<NavigationViewItem>().First(i => (string)i.Tag == "connection");
-        ShowInfo("Bitte zuerst die Bridge verbinden (Seite „Verbindung“).", InfoBarSeverity.Warning);
+        ShowInfo("Bitte zuerst die Bridge verbinden (Seite „Bridge“).", InfoBarSeverity.Warning);
         return false;
     }
 
@@ -575,7 +575,7 @@ public sealed partial class MainWindow : Window
                     using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(b is BleBridge ? 8 : 5));
                     var st = await b.GetStatusAsync(cts.Token);
                     _healthFails = 0;
-                    if (_bridge == b) ConnStatus.Text = StatusLine(b, st);
+                    if (_bridge == b) { ConnStatus.Text = StatusLine(b, st); UpdateFirmwareInfo(st); }
                 }
                 catch when (_bridge == b)
                 {
@@ -606,6 +606,7 @@ public sealed partial class MainWindow : Window
         _healthFails = 0;
         _reconnectTries = 0;
         CfgPanel.Visibility = Visibility.Collapsed;
+        UpdateFirmwareInfo(null);
         ConnStatus.Text = "Verbindung verloren – verbinde automatisch neu …";
         UpdateSceneButtons();
     }
@@ -742,6 +743,7 @@ public sealed partial class MainWindow : Window
             _wantConnected = true;
             _healthFails = 0;
             ConnStatus.Text = StatusLine(b, st);
+            UpdateFirmwareInfo(st);
             AppLog($"Verbunden: {b.Description}, Firmware {st.Firmware}, WLAN {st.Wifi}{(st.WifiError != "" ? " (" + st.WifiError + ")" : "")}");
             UpdateSceneButtons();
             return true;
@@ -750,6 +752,7 @@ public sealed partial class MainWindow : Window
         {
             b?.Dispose();
             ConnStatus.Text = "Nicht verbunden: " + ex.Message;
+            UpdateFirmwareInfo(null);
             AppLog("Verbindung fehlgeschlagen: " + ex.Message);
             if (!quiet) ShowInfo(ex.Message, InfoBarSeverity.Error, "Verbindung fehlgeschlagen");
             UpdateSceneButtons();
@@ -768,6 +771,7 @@ public sealed partial class MainWindow : Window
         _cfg = null;
         CfgPanel.Visibility = Visibility.Collapsed;
         ConnStatus.Text = "Getrennt.";
+        UpdateFirmwareInfo(null);
         UpdateSceneButtons();
     }
 

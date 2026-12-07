@@ -4,6 +4,7 @@
 //  - WLAN (station, access point fallback), mDNS <host>.local / _dc192._tcp, HTTP API
 //  - MIDI out (DIN, 31250 baud), also fed by the BLE-MIDI service
 //  - all settings in NVS, changeable with SET/CFG or /api/config (config.cpp)
+//  - firmware update over the air: POST /api/update or OTA BEGIN/W/END on the command line
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -15,8 +16,11 @@
 #include "link.h"
 #include "blog.h"
 #include <esp_system.h>
+#include <Update.h>
 
-static const char* FW_VERSION = "3.2.0";
+#define FW_VERSION "3.3.0"
+// Marker the apps search for in a firmware file to show its version and board before updating.
+static const char FW_TAG[] = "DC192-FW:" FW_VERSION ":" BOARD_KEY ";";
 
 #if HAS_SERIAL_CONSOLE
 static HardwareSerial& MIDI_UART = Serial2;
@@ -30,6 +34,9 @@ static bool g_apMode = false;
 static size_t g_upload = 0;
 static bool g_uploadOk = false;
 static uint32_t g_restartAt = 0;
+static size_t g_otaPos = 0;            // bytes written in the running update
+static bool g_otaActive = false;
+static String g_otaError;
 static volatile int g_wifiReason = 0;     // last station disconnect reason (0 = none)
 static volatile bool g_wifiGotIp = false;
 
@@ -118,6 +125,8 @@ static String statusJson() {
   String s = "{";
   s += "\"fw\":\"" + String(FW_VERSION) + "\"";
   s += ",\"board\":\"" BOARD_NAME "\"";
+  s += ",\"board_key\":\"" BOARD_KEY "\"";
+  s += ",\"ota\":true";
   s += ",\"image_valid\":" + String(g_imgValid ? "true" : "false");
   s += ",\"rx_packets\":" + String(g_rxPackets);
   s += ",\"rx_complete\":" + String(g_rxComplete ? "true" : "false");
@@ -222,6 +231,48 @@ static String wifiScanJson(String& err) {
 
 static String maskValue(const String& k, const String& v) { return k.indexOf("pass") >= 0 ? (v.length() ? "***" : "(leer)") : v; }
 
+// ---------- firmware update (OTA) ----------
+static bool otaBegin(size_t size) {
+  if (g_otaActive) Update.abort();
+  g_otaActive = false; g_otaPos = 0; g_otaError = "";
+  if (g_txState == 1) { g_otaError = "Bridge sendet gerade an das Pult"; return false; }
+  if (!Update.begin(size ? size : UPDATE_SIZE_UNKNOWN)) {
+    g_otaError = String("Update nicht moeglich: ") + Update.errorString();
+    blog("Update: %s", g_otaError.c_str());
+    return false;
+  }
+  g_otaActive = true;
+  blog("Update: gestartet (%u Byte)", (unsigned)size);
+  return true;
+}
+
+static bool otaWrite(const uint8_t* b, size_t n) {
+  if (!g_otaActive) return false;
+  if (Update.write((uint8_t*)b, n) != n) {
+    g_otaError = String("Schreiben fehlgeschlagen: ") + Update.errorString();
+    blog("Update: %s", g_otaError.c_str());
+    Update.abort();
+    g_otaActive = false;
+    return false;
+  }
+  g_otaPos += n;
+  return true;
+}
+
+// Checks the image (size, checksum, chip type) and makes it the boot image; restarts on success.
+static bool otaEnd() {
+  if (!g_otaActive) { if (!g_otaError.length()) g_otaError = "kein Update aktiv"; return false; }
+  g_otaActive = false;
+  if (!Update.end(true)) {
+    g_otaError = String("Firmware abgelehnt: ") + Update.errorString();
+    blog("Update: %s", g_otaError.c_str());
+    return false;
+  }
+  blog("Update: %u Byte geschrieben, starte neu", (unsigned)g_otaPos);
+  scheduleRestart(800);
+  return true;
+}
+
 // ---------- HTTP ----------
 static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>DC-192 Bridge</title>
@@ -236,6 +287,7 @@ label{display:block;margin:.4em 0}label span{display:inline-block;width:14em}inp
 <input type="file" id="f"><button onclick="up()">Abbild hochladen</button>
 <button onclick="post('/api/send')">An Pult senden</button>
 <button onclick="post('/api/receive')">Empfang zurücksetzen</button>
+<h3>Firmware aktualisieren</h3><input type="file" id="fw" accept=".bin"><button onclick="upd()">Firmware hochladen</button>
 <h3>Einstellungen</h3><form id="cf"></form>
 <button onclick="save()">Speichern und neu starten</button>
 <h3>Protokoll</h3><button onclick="lg()">Aktualisieren</button><pre id="lg"></pre>
@@ -247,6 +299,7 @@ const F=[['host','Hostname (.local)'],['ble_name','Bluetooth-Name'],['wifi','WLA
 async function st(){try{let r=await fetch('/api/status');document.getElementById('st').textContent=JSON.stringify(await r.json(),null,1)}catch(e){}}
 async function post(u,b){let r=await fetch(u,{method:'POST',body:b});alert(await r.text());st()}
 async function up(){let f=document.getElementById('f').files[0];if(!f)return;let r=await fetch('/api/image',{method:'PUT',body:f});alert(await r.text());st()}
+async function upd(){let f=document.getElementById('fw').files[0];if(!f)return;let r=await fetch('/api/update',{method:'POST',body:f});alert(await r.text())}
 async function cfg(){let c=await (await fetch('/api/config')).json();let h='';for(const[k,l,t]of F){
  if(t=='b')h+=`<label><span>${l}</span><input type=checkbox id=${k} ${c[k]?'checked':''}></label>`;
  else if(t=='p')h+=`<label><span>${l}</span><input type=password id=${k} placeholder="${c[k+'_set']?'(gesetzt, leer = unverändert)':'(leer)'}"></label>`;
@@ -290,6 +343,16 @@ static void httpSetup() {
       if (g_upload + n <= IMG_SIZE && g_txState != 1) memcpy(g_img + g_upload, raw.buf, n);
       g_upload += n;
     } else if (raw.status == RAW_END) g_uploadOk = (g_upload == IMG_SIZE && g_txState != 1);
+  });
+  g_http.on("/api/update", HTTP_POST, [] {
+    cors();
+    if (otaEnd()) g_http.send(200, "text/plain; charset=utf-8", "OK, Bridge startet neu");
+    else g_http.send(400, "text/plain; charset=utf-8", g_otaError);
+  }, [] {
+    HTTPRaw& raw = g_http.raw();
+    if (raw.status == RAW_START) otaBegin(0);
+    else if (raw.status == RAW_WRITE) otaWrite(raw.buf, raw.currentSize);
+    else if (raw.status == RAW_ABORTED && g_otaActive) { Update.abort(); g_otaActive = false; g_otaError = "Upload abgebrochen"; blog("Update: abgebrochen"); }
   });
   g_http.on("/api/receive", HTTP_POST, [] { cors(); linkResetReceive(); g_http.send(200, "text/plain", "OK"); });
   g_http.on("/api/send", HTTP_POST, [] {
@@ -421,9 +484,30 @@ static void handleLine(String s, Print& out) {
   } else if (s.startsWith("FEED ")) {  // test: inject text as if received from the console
     linkFeed(s.c_str() + 5, s.length() - 5);
     out.println("# OK feed");
+  } else if (s.startsWith("OTA ")) {  // OTA BEGIN <size> | OTA W <offset hex> <hex, up to 512 byte> | OTA END | OTA ABORT
+    String a = s.substring(4);
+    if (a.startsWith("BEGIN")) {
+      if (otaBegin(a.substring(5).toInt())) out.println("# OK ota begin");
+      else out.println("# ERR ota: " + g_otaError);
+    } else if (a.startsWith("W ")) {
+      int sp = a.indexOf(' ', 2);
+      uint32_t off = strtoul(a.substring(2, sp).c_str(), nullptr, 16);
+      static uint8_t buf[512];
+      size_t n = sp < 0 ? 0 : parseHex(a.substring(sp + 1), buf, sizeof(buf));
+      if (!g_otaActive) out.println("# ERR ota: " + (g_otaError.length() ? g_otaError : String("kein Update aktiv")));
+      else if (off != g_otaPos || n == 0) out.printf("# ERR ota: Position %lX erwartet\n", (unsigned long)g_otaPos);
+      else if (!otaWrite(buf, n)) out.println("# ERR ota: " + g_otaError);
+      else out.printf("# OK ota %lX\n", (unsigned long)off);
+    } else if (a == "END") {
+      if (otaEnd()) out.println("# OK ota end");
+      else out.println("# ERR ota: " + g_otaError);
+    } else if (a == "ABORT") {
+      if (g_otaActive) { Update.abort(); g_otaActive = false; blog("Update: abgebrochen"); }
+      out.println("# OK ota abort");
+    } else out.println("# ERR ota: unbekannt");
   } else if (s == "R" || s == "RESTART") { out.println("# OK restart"); blog("Neustart angefordert"); scheduleRestart(); }
   else if (s == "FACTORY") { cfgFactoryReset(); out.println("# OK factory"); scheduleRestart(); }
-  else out.println("# ERR unknown (INFO CFG SET LOG WIFISCAN GET PUT SEND ABORT RX MIDI LVL RESTART FACTORY)");
+  else out.println("# ERR unknown (INFO CFG SET LOG WIFISCAN GET PUT SEND ABORT RX MIDI LVL OTA RESTART FACTORY)");
 }
 
 // BOOT button pressed for 1 s within 10 s after start: WLAN, Bluetooth and access point back on.
@@ -445,7 +529,7 @@ void setup() {
 #endif
   blogBegin();
   cfgLoad();
-  blog("Start: Firmware %s (%s), Grund: %s", FW_VERSION, BOARD_NAME, resetReasonText());
+  blog("Start: Firmware %s (%s), Grund: %s", FW_TAG + 9, BOARD_NAME, resetReasonText());
   blog("Einstellungen: WLAN %s, Bluetooth %s, Heimnetz %s", g_cfg.wifiOn ? "an" : "aus", g_cfg.bleOn ? "an" : "aus",
        g_cfg.ssid.length() ? g_cfg.ssid.c_str() : "(keins)");
   WiFi.onEvent(onWifiEvent);
