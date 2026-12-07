@@ -25,6 +25,9 @@
                 <NavigationViewItem Content="Szenen" Tag="scenes" IsSelected="True">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9E9;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="Geräte" Tag="devices">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE82F;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Content="Live-Steuerung" Tag="control">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D6;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
@@ -78,15 +81,98 @@
                             <StackPanel x:Name="SceneButtons" Orientation="Horizontal" Spacing="6" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
-                            <Button x:Name="AllColorButton" Content="Farbe für alle Geräte" />
+                            <Button x:Name="AllColorButton" Content="Farbe für alle Geräte" Visibility="Collapsed" />
                             <Button Content="Kopieren" Click="Copy_Click" />
                             <Button x:Name="PasteButton" Content="Einfügen" Click="Paste_Click" IsEnabled="False" />
                             <Button Content="Alle auf 0" Click="Zero_Click" />
                         </StackPanel>
                     </Grid>
 
-                    <ScrollViewer x:Name="FixtureScroller" Grid.Row="3" VerticalScrollBarVisibility="Auto" Margin="0,0,-24,0">
-                        <VariableSizedWrapGrid x:Name="FixturePanel" Orientation="Horizontal" ItemWidth="540" ItemHeight="384" Margin="0,0,14,12" />
+                    <ScrollViewer x:Name="DeviceScroller" Grid.Row="3" VerticalScrollBarVisibility="Auto" Margin="0,0,-24,0">
+                        <StackPanel Spacing="16" Margin="0,0,24,12">
+                            <StackPanel x:Name="DeviceEmpty" Spacing="12" Padding="24" HorizontalAlignment="Center" MaxWidth="520" Visibility="Collapsed">
+                                <FontIcon Glyph="&#xE82F;" FontSize="40" Opacity="0.6" />
+                                <TextBlock Text="Noch keine Geräte" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+                                <TextBlock TextWrapping="Wrap" TextAlignment="Center" Opacity="0.8"
+                                           Text="Lege deine Scheinwerfer mit Namen, DMX-Startadresse und Kanalbelegung an. Dann stellst du hier Farbe und Helligkeit ein statt einzelner Kanäle." />
+                                <Button Content="Gerät hinzufügen" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Center" Click="DevAddFromScenes_Click" />
+                            </StackPanel>
+                            <Grid x:Name="DeviceColumns" ColumnSpacing="16" />
+                            <Expander x:Name="FreeExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Expanding="FreeExpander_Expanding">
+                                <Expander.Header>
+                                    <StackPanel Padding="0,8">
+                                        <TextBlock x:Name="FreeHeader" Text="Kanäle ohne Gerät" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="Für Geräte, die noch nicht angelegt sind" FontSize="12" Opacity="0.6" />
+                                    </StackPanel>
+                                </Expander.Header>
+                                <StackPanel x:Name="FreePanel" Spacing="2" />
+                            </Expander>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+
+                <!-- ================= DEVICES ================= -->
+                <Grid x:Name="DevicesPage" Visibility="Collapsed" Padding="24,12,24,24" RowSpacing="12" ColumnSpacing="24">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="380" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Grid Grid.ColumnSpan="2">
+                        <TextBlock Text="Geräte" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
+                        <CommandBar HorizontalAlignment="Right" DefaultLabelPosition="Right" Background="Transparent">
+                            <AppBarButton Icon="Add" Label="Gerät hinzufügen" Click="DevAdd_Click" />
+                            <AppBarButton x:Name="DevDeleteButton" Icon="Delete" Label="Löschen" Click="DevDelete_Click" />
+                            <AppBarSeparator />
+                            <AppBarButton Icon="OpenFile" Label="Importieren" Click="DevImport_Click" />
+                            <AppBarButton Icon="Save" Label="Exportieren" Click="DevExport_Click" />
+                        </CommandBar>
+                    </Grid>
+
+                    <Grid Grid.Row="1" RowSpacing="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <ListView x:Name="DeviceList" SelectionMode="Single" SelectionChanged="DeviceList_SelectionChanged"
+                                  BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="8"
+                                  Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                        <Border Grid.Row="1" Padding="12" CornerRadius="8" BorderThickness="1"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Belegung DMX 1–192" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <Grid x:Name="ChannelMapGrid" RowSpacing="3" ColumnSpacing="3" />
+                                <TextBlock Text="Eine Zeile entspricht einer FIXTURE-Taste am Pult (je 16 Kanäle). Geräte dürfen über die Grenze gehen."
+                                           TextWrapping="Wrap" FontSize="12" Opacity="0.7" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                        <Grid>
+                            <TextBlock x:Name="DevNone" TextWrapping="Wrap" Opacity="0.7" MaxWidth="480" HorizontalAlignment="Left"
+                                       Text="Noch keine Geräte. Mit „Gerät hinzufügen“ legst du einen Scheinwerfer mit Namen, DMX-Startadresse und Kanalbelegung an. Eine Geräteliste vom iPad übernimmst du mit „Importieren“." />
+                            <StackPanel x:Name="DeviceEditor" Spacing="14" MaxWidth="640" HorizontalAlignment="Left" Padding="0,0,16,0">
+                                <TextBox x:Name="DevName" Header="Name" PlaceholderText="z. B. Bühne links" TextChanged="DevName_TextChanged" />
+                                <ComboBox x:Name="DevType" Header="Typ" MinWidth="280" SelectionChanged="DevType_SelectionChanged" />
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <NumberBox x:Name="DevChannels" Header="Kanäle" Minimum="1" Maximum="32" Width="150"
+                                               SpinButtonPlacementMode="Inline" ValueChanged="DevChannels_ValueChanged" />
+                                    <NumberBox x:Name="DevAddress" Header="Startadresse" Minimum="1" Maximum="192" Width="170"
+                                               SpinButtonPlacementMode="Inline" ValueChanged="DevAddress_ValueChanged" />
+                                </StackPanel>
+                                <TextBlock x:Name="DevRangeText" Opacity="0.8" TextWrapping="Wrap" />
+                                <InfoBar x:Name="DevOverlap" Severity="Warning" IsClosable="False" />
+                                <TextBlock Text="Kanalbelegung" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,0" />
+                                <TextBlock TextWrapping="Wrap" FontSize="12" Opacity="0.7"
+                                           Text="Wie im Handbuch des Geräts. Wiederholen sich Farben (z. B. RGBW RGBW …), bekommt jedes Segment einen eigenen Farbwähler. Kanäle mit „Allgemein“ stellst du mit einem Regler ein." />
+                                <StackPanel x:Name="DevRoles" Spacing="4" />
+                            </StackPanel>
+                        </Grid>
                     </ScrollViewer>
                 </Grid>
 

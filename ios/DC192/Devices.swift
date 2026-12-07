@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A lamp or other DMX device: name, start address and channel layout. Stored in the app only –
 /// the console just has 192 channels per scene.
@@ -60,6 +61,43 @@ struct Device: Codable, Identifiable, Hashable {
     }
 }
 
+/// Export file shared with the Windows app ("dc192-geraete.json").
+struct DeviceFile: Codable {
+    var format = "dc192-devices"
+    var version = 1
+    var devices: [Device]
+
+    static func decode(_ data: Data) throws -> [Device] {
+        let list = (try? JSONDecoder().decode(DeviceFile.self, from: data).devices) ?? (try JSONDecoder().decode([Device].self, from: data))
+        guard !list.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        return list.map { d in
+            var d = d
+            if d.name.trimmingCharacters(in: .whitespaces).isEmpty { d.name = "Gerät" }
+            d.code = FixtureProfile.normalize(d.code)
+            d.clamp()
+            return d
+        }
+    }
+}
+
+struct DeviceListDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    var devices: [Device]
+
+    init(devices: [Device]) { self.devices = devices }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        devices = try DeviceFile.decode(data)
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return FileWrapper(regularFileWithContents: try e.encode(DeviceFile(devices: devices)))
+    }
+}
+
 struct DeviceEditTarget: Identifiable {
     let id = UUID()
     let device: Device
@@ -71,6 +109,10 @@ struct DeviceEditTarget: Identifiable {
 struct DevicesView: View {
     @EnvironmentObject var state: AppState
     @State private var editTarget: DeviceEditTarget?
+    @State private var exporting = false
+    @State private var importing = false
+    @State private var imported: [Device] = []
+    @State private var askImport = false
 
     var body: some View {
         List {
@@ -78,7 +120,7 @@ struct DevicesView: View {
                 ContentUnavailableView {
                     Label("Noch keine Geräte", systemImage: "lightbulb.2")
                 } description: {
-                    Text("Lege deine Scheinwerfer an: Name, DMX-Startadresse und welche Kanäle was bedeuten. Danach stellst du unter „Szenen“ Farbe und Helligkeit ein statt einzelner Kanäle.")
+                    Text("Lege deine Scheinwerfer an: Name, DMX-Startadresse und welche Kanäle was bedeuten. Danach stellst du unter „Szenen“ Farbe und Helligkeit ein statt einzelner Kanäle. Eine Geräteliste aus der Windows-App übernimmst du über „Teilen“ → „Importieren“.")
                 } actions: {
                     Button("Gerät hinzufügen") { add() }.buttonStyle(.borderedProminent)
                 }
@@ -106,6 +148,13 @@ struct DevicesView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button { add() } label: { Label("Gerät hinzufügen", systemImage: "plus") }
             }
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button("Importieren", systemImage: "square.and.arrow.down") { importing = true }
+                    Button("Exportieren", systemImage: "square.and.arrow.up") { exporting = true }
+                        .disabled(state.devices.isEmpty)
+                } label: { Label("Teilen", systemImage: "arrow.up.arrow.down") }
+            }
             if !state.devices.isEmpty {
                 ToolbarItem(placement: .secondaryAction) { EditButton() }
             }
@@ -113,6 +162,39 @@ struct DevicesView: View {
         .sheet(item: $editTarget) { t in
             DeviceEditor(draft: t.device, isNew: t.isNew).environmentObject(state)
         }
+        .fileExporter(isPresented: $exporting, document: DeviceListDocument(devices: state.devices), contentType: .json,
+                      defaultFilename: "dc192-geraete") { result in
+            if case .success = result { state.message = "\(state.devices.count) Geräte exportiert. In der Windows-App unter „Geräte“ → „Importieren“ öffnen." }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            guard case let .success(url) = result else { return }
+            let ok = url.startAccessingSecurityScopedResource()
+            defer { if ok { url.stopAccessingSecurityScopedResource() } }
+            do {
+                imported = try DeviceFile.decode(try Data(contentsOf: url))
+                if state.devices.isEmpty { applyImport(replace: true) } else { askImport = true }
+            } catch {
+                state.message = "Die Datei ist keine DC-192-Geräteliste."
+            }
+        }
+        .confirmationDialog("\(imported.count) Geräte importieren", isPresented: $askImport, titleVisibility: .visible) {
+            Button("Vorhandene ersetzen", role: .destructive) { applyImport(replace: true) }
+            Button("Hinzufügen") { applyImport(replace: false) }
+        } message: {
+            Text("Die App hat schon \(state.devices.count) Geräte.")
+        }
+    }
+
+    private func applyImport(replace: Bool) {
+        var list = replace ? [] : state.devices
+        for var d in imported {
+            if list.contains(where: { $0.id == d.id }) { d.id = UUID() }
+            list.append(d)
+        }
+        list.sort { $0.address < $1.address }
+        state.devices = list
+        state.message = "\(imported.count) Geräte importiert."
+        imported = []
     }
 
     private func add() { editTarget = DeviceEditTarget(device: .new(in: state.devices), isNew: true) }
