@@ -18,16 +18,38 @@ struct BridgeStatus: Decodable {
     var host: String?
     var ble: String?
     var ble_name: String?
+    // firmware 3.2+
+    var wifi_error: String?
+    var rssi: Int?
+    var uptime_s: Int?
+    var heap: Int?
+    var reset: String?
+    var ap_ip: String?
+
+    /// Why the home network does not work (empty when connected or none configured).
+    var wifiProblem: String? {
+        guard wifi != "sta", let e = wifi_error, !e.isEmpty else { return nil }
+        return e
+    }
 
     var wifiText: String {
         switch wifi {
         case "off": return "aus"
         case "ap": return "eigenes Netz \(ssid) (\(ip))"
-        case "sta": return "\(ssid) (\(ip)\(host.map { ", \($0).local" } ?? ""))"
+        case "sta": return "\(ssid) (\(ip)\(host.map { ", \($0).local" } ?? "")\(rssi.map { $0 != 0 ? ", \($0) dBm" : "" } ?? ""))"
         case "connecting": return "verbinde mit \(ssid) …"
         default: return "\(wifi) \(ssid) \(ip)"
         }
     }
+}
+
+struct WifiNetwork: Decodable, Identifiable, Hashable {
+    var ssid: String
+    var rssi: Int
+    var ch: Int
+    var open: Bool
+    var id: String { ssid }
+    var label: String { "\(ssid)  (\(rssi) dBm\(open ? ", offen" : ""))" }
 }
 
 /// All bridge settings (firmware 3+), see firmware/src/config.cpp.
@@ -84,6 +106,10 @@ protocol BridgeTransport {
     /// Stores settings; throws `.rejected` with the bridge's messages.
     func setConfig(_ values: [(String, String)]) async throws
     func restart() async throws
+    /// Event log of the bridge (firmware 3.2+).
+    func log() async throws -> String
+    /// WLAN networks the bridge can see (firmware 3.2+).
+    func scanWifi() async throws -> [WifiNetwork]
 }
 
 extension BridgeTransport {
@@ -147,7 +173,10 @@ struct BridgeClient: BridgeTransport {
         r.httpMethod = method
         r.httpBody = body
         if let ct = contentType { r.setValue(ct, forHTTPHeaderField: "Content-Type") }
-        let (data, resp) = try await BridgeClient.session.data(for: r)
+        let pair: (Data, URLResponse)
+        do { pair = try await BridgeClient.session.data(for: r) }
+        catch let e as URLError { throw BridgeError.http(explain(e)) }
+        let (data, resp) = pair
         if !allowError, let h = resp as? HTTPURLResponse, !(200..<300).contains(h.statusCode) {
             if h.statusCode == 404 && path.hasPrefix("api/config") { throw BridgeError.oldFirmware }
             throw BridgeError.http(String(data: data, encoding: .utf8) ?? "HTTP \(h.statusCode)")
@@ -207,6 +236,33 @@ struct BridgeClient: BridgeTransport {
     func restart() async throws {
         do { _ = try await request("api/restart", method: "POST") }
         catch { /* the bridge may restart before answering */ }
+    }
+
+    func log() async throws -> String {
+        do { return String(decoding: try await request("api/log"), as: UTF8.self) }
+        catch BridgeError.http(let m) where m.contains("not found") { throw BridgeError.http("Die Firmware der Bridge hat noch kein Protokoll (Version 3.2 nötig).") }
+    }
+
+    func scanWifi() async throws -> [WifiNetwork] {
+        let d: Data
+        do { d = try await request("api/scan") }
+        catch BridgeError.http(let m) where m.contains("not found") { throw BridgeError.http("Die Firmware der Bridge kann noch keine Netze suchen (Version 3.2 nötig).") }
+        return try JSONDecoder().decode([WifiNetwork].self, from: d)
+    }
+
+    /// Network errors as a hint what to check.
+    private func explain(_ e: URLError) -> String {
+        let h = base.host ?? host
+        switch e.code {
+        case .cannotFindHost, .dnsLookupFailed:
+            return h.hasSuffix(".local")
+                ? "„\(h)“ wurde im Netz nicht gefunden. Ist das iPad im selben WLAN wie die Bridge, und ist die Bridge mit dem Heimnetz verbunden (Status per Bluetooth prüfen)? Hat die App Zugriff aufs lokale Netzwerk (Einstellungen → Datenschutz → Lokales Netzwerk)?"
+                : "„\(h)“ wurde nicht gefunden – Adresse prüfen."
+        case .cannotConnectToHost: return "\(h) lehnt die Verbindung ab – das ist vermutlich nicht die Bridge."
+        case .timedOut: return "Die Bridge unter \(h) antwortet nicht. Ist sie eingeschaltet und im selben Netz? Im eigenen Netz der Bridge lautet die Adresse 192.168.4.1."
+        case .notConnectedToInternet, .networkConnectionLost: return "Das iPad ist mit keinem WLAN verbunden oder die Verbindung ist abgerissen."
+        default: return "WLAN-Verbindung zur Bridge fehlgeschlagen: \(e.localizedDescription)"
+        }
     }
 }
 

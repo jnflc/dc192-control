@@ -56,6 +56,7 @@ struct ContentView: View {
             Button("OK", role: .cancel) { state.message = nil }
         } message: { Text(state.message ?? "") }
         .task { await state.autoConnect() }
+        .onAppear { KeyboardDismisser.shared.install() }
         .onChange(of: scenePhase) { phase in
             // Coming back from the background: the Bluetooth link is usually gone.
             if phase == .active { if state.mode == .ble { state.startReconnect() } else { Task { await state.refreshStatus() } } }
@@ -74,49 +75,30 @@ struct ScenesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .bottom, spacing: 16) {
-                    Picker("Bank", selection: $state.bank) {
-                        ForEach(0..<Dc192Image.banks, id: \.self) { Text("Bank \($0 + 1)").tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    HStack(spacing: 6) {
-                        ForEach(0..<Dc192Image.scenesPerBank, id: \.self) { s in
-                            let idx = Dc192Image.sceneIndex(bank: state.bank, scene: s)
-                            Button { state.scene = s } label: {
-                                Text(state.image.isRecorded(idx) ? "\(s + 1)" : "\(s + 1)·")
-                                    .frame(minWidth: 34, minHeight: 34)
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(s == state.scene ? .accentColor : .secondary)
-                        }
-                    }
-                    Spacer()
+                // Narrow windows (Split View, Stage Manager, iPhone): rows wrap instead of being cut off.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .bottom, spacing: 16) { bankPicker; sceneButtons(compact: false); Spacer(minLength: 0) }
+                    VStack(alignment: .leading, spacing: 8) { bankPicker; sceneButtons(compact: false) }
+                    VStack(alignment: .leading, spacing: 8) { bankPicker; sceneButtons(compact: true) }
                 }
-                HStack {
-                    Text(Dc192Image.sceneName(state.sceneIndex)).font(.headline)
-                    if !state.image.isRecorded(state.sceneIndex) {
-                        Text("leer – wird beim Bearbeiten angelegt").font(.caption).foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack { sceneTitle; Spacer(minLength: 8); sceneActions }
+                    VStack(alignment: .leading, spacing: 8) { sceneTitle; HStack { sceneActions } }
+                    VStack(alignment: .leading, spacing: 8) {
+                        sceneTitle
+                        allColor
+                        HStack { copyPaste }
                     }
-                    Spacer()
-                    if let first = state.colorFixtures.first {
-                        let c = FixtureProfile.color(state.image.scene(state.sceneIndex), fixture: first, roles: state.roles(first))
-                        ColorChooser(title: "Farbe für alle", current: Color(red: c.r, green: c.g, blue: c.b)) { r, g, b in
-                            state.applyColor(state.colorFixtures, r: r, g: g, b: b)
-                        }
-                    }
-                    Button("Kopieren") { state.clipboard = state.image.scene(state.sceneIndex) }
-                    Button("Einfügen") { if let c = state.clipboard { state.image.setScene(state.sceneIndex, c) } }
-                        .disabled(state.clipboard == nil)
-                    Button("Alle auf 0", role: .destructive) { state.image.clearScene(state.sceneIndex) }
                 }
                 .buttonStyle(.bordered)
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 480), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
                     ForEach(0..<Dc192Image.fixtures, id: \.self) { f in FixtureCard(fixture: f) }
                 }
             }
             .padding()
         }
+        .keyboardDoneButton()
         .navigationTitle("Szenen")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -129,14 +111,7 @@ struct ScenesView: View {
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-            guard case let .success(url) = result else { return }
-            let ok = url.startAccessingSecurityScopedResource()
-            defer { if ok { url.stopAccessingSecurityScopedResource() } }
-            if let d = try? Data(contentsOf: url), state.load(bytes: [UInt8](d)) {
-                state.message = "\(url.lastPathComponent) geladen (\(state.image.recordedSceneCount) Szenen belegt)."
-            } else {
-                state.message = "Die Datei ist kein DC-192-Abbild (genau 65 536 Byte erwartet)."
-            }
+            importFile(result)
         }
         .fileExporter(isPresented: $exporting, document: BinDocument(bytes: state.image.data), contentType: .data,
                       defaultFilename: "dc192.bin") { _ in }
@@ -146,47 +121,145 @@ struct ScenesView: View {
             Text("Überschreibt den GESAMTEN Pult-Speicher.\n\nVorher: Schalter auf DMX, Pult aus, FIXTURE 2 + FIXTURE 3 + SCENE 2 gedrückt halten und einschalten – „rEAd“ blinkt.")
         }
     }
+
+    private var bankPicker: some View {
+        Picker("Bank", selection: $state.bank) {
+            ForEach(0..<Dc192Image.banks, id: \.self) { Text("Bank \($0 + 1)").tag($0) }
+        }
+        .pickerStyle(.menu)
+    }
+
+    private func sceneButtons(compact: Bool) -> some View {
+        HStack(spacing: compact ? 3 : 6) {
+            ForEach(0..<Dc192Image.scenesPerBank, id: \.self) { s in
+                let idx = Dc192Image.sceneIndex(bank: state.bank, scene: s)
+                Button { state.scene = s } label: {
+                    Text(state.image.isRecorded(idx) ? "\(s + 1)" : "\(s + 1)·")
+                        .frame(minWidth: compact ? 22 : 34, minHeight: 34)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(compact ? .small : .regular)
+                .tint(s == state.scene ? .accentColor : .secondary)
+            }
+        }
+    }
+
+    private var sceneTitle: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(Dc192Image.sceneName(state.sceneIndex)).font(.headline)
+            if !state.image.isRecorded(state.sceneIndex) {
+                Text("leer – wird beim Bearbeiten angelegt").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var allColor: some View {
+        if let first = state.colorFixtures.first {
+            let c = FixtureProfile.color(state.image.scene(state.sceneIndex), fixture: first, roles: state.roles(first))
+            ColorChooser(title: "Farbe für alle", current: Color(red: c.r, green: c.g, blue: c.b)) { r, g, b in
+                state.applyColor(state.colorFixtures, r: r, g: g, b: b)
+            }
+        }
+    }
+
+    @ViewBuilder private var copyPaste: some View {
+        Button("Kopieren") { state.clipboard = state.image.scene(state.sceneIndex) }
+        Button("Einfügen") { if let c = state.clipboard { state.image.setScene(state.sceneIndex, c) } }
+            .disabled(state.clipboard == nil)
+        Button("Alle auf 0", role: .destructive) { state.image.clearScene(state.sceneIndex) }
+    }
+
+    @ViewBuilder private var sceneActions: some View {
+        allColor
+        copyPaste
+    }
+
+    private func importFile(_ result: Result<URL, Error>) {
+        guard case let .success(url) = result else { return }
+        let ok = url.startAccessingSecurityScopedResource()
+        defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        if let d = try? Data(contentsOf: url), state.load(bytes: [UInt8](d)) {
+            state.message = "\(url.lastPathComponent) geladen (\(state.image.recordedSceneCount) Szenen belegt)."
+        } else {
+            state.message = "Die Datei ist kein DC-192-Abbild (genau 65 536 Byte erwartet)."
+        }
+    }
 }
 
 struct FixtureCard: View {
     @EnvironmentObject var state: AppState
     let fixture: Int
+    /// Width the 16 faders need at minimum (16 × 22 pt + 15 × 4 pt spacing).
+    private static let stripWidth: CGFloat = 16 * 22 + 15 * 4
 
     var body: some View {
         let roles = state.roles(fixture)
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Gerät \(fixture + 1)").font(.headline)
-                Text("DMX \(fixture * 16 + 1)–\(fixture * 16 + 16)").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                if FixtureProfile.hasColor(roles) {
-                    let n = FixtureProfile.segments(roles).count
-                    ColorChooser(title: n > 1 ? "Alle \(n) Segmente" : "Farbe", current: currentColor(roles)) { r, g, b in
-                        state.applyColor([fixture], r: r, g: g, b: b)
-                    }
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack { title; Spacer(minLength: 8); colorButton(roles) }
+                VStack(alignment: .leading, spacing: 6) { title; colorButton(roles) }
             }
-            HStack(spacing: 8) {
-                Menu {
-                    ForEach(FixtureProfile.presets, id: \.code) { p in
-                        Button(p.name) { state.profiles[fixture] = p.code; codeText = p.code }
-                    }
-                } label: {
-                    Label(FixtureProfile.presetName(state.profiles[fixture]), systemImage: "lightbulb")
-                        .font(.callout)
-                }
-                TextField("z. B. DRGBS", text: $codeText)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .font(.system(.callout, design: .monospaced))
-                    .frame(width: 170)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { commitCode() }
-                    .onChange(of: codeText) { _ in commitCode() }
-                Spacer()
-                Button("Voll") { setAll(255) }.font(.caption)
-                Button("Null") { setAll(0) }.font(.caption)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { profileMenu; codeField; Spacer(minLength: 8); fullZero }
+                VStack(alignment: .leading, spacing: 6) { HStack(spacing: 8) { profileMenu; codeField }; HStack { fullZero } }
+                VStack(alignment: .leading, spacing: 6) { profileMenu; codeField; HStack { fullZero } }
             }
+            // Faders and segment colours share one layout; in narrow windows they scroll sideways.
+            ViewThatFits(in: .horizontal) {
+                channelStrip(roles).frame(minWidth: Self.stripWidth)
+                ScrollView(.horizontal) { channelStrip(roles).frame(width: Self.stripWidth).padding(.bottom, 6) }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(uiColor: .secondarySystemBackground)))
+        .onAppear { codeText = state.profiles[fixture] }
+    }
+
+    private var title: some View {
+        HStack {
+            Text("Gerät \(fixture + 1)").font(.headline)
+            Text("DMX \(fixture * 16 + 1)–\(fixture * 16 + 16)").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private func colorButton(_ roles: [ChannelRole]) -> some View {
+        if FixtureProfile.hasColor(roles) {
+            let n = FixtureProfile.segments(roles).count
+            ColorChooser(title: n > 1 ? "Alle \(n) Segmente" : "Farbe", current: currentColor(roles)) { r, g, b in
+                state.applyColor([fixture], r: r, g: g, b: b)
+            }
+        }
+    }
+
+    private var profileMenu: some View {
+        Menu {
+            ForEach(FixtureProfile.presets, id: \.code) { p in
+                Button(p.name) { state.profiles[fixture] = p.code; codeText = p.code }
+            }
+        } label: {
+            Label(FixtureProfile.presetName(state.profiles[fixture]), systemImage: "lightbulb")
+                .font(.callout)
+        }
+    }
+
+    private var codeField: some View {
+        TextField("z. B. DRGBS", text: $codeText)
+            .textInputAutocapitalization(.characters)
+            .autocorrectionDisabled()
+            .font(.system(.callout, design: .monospaced))
+            .frame(width: 170)
+            .textFieldStyle(.roundedBorder)
+            .onSubmit { commitCode() }
+            .onChange(of: codeText) { _ in commitCode() }
+    }
+
+    @ViewBuilder private var fullZero: some View {
+        Button("Voll") { setAll(255) }.font(.caption)
+        Button("Null") { setAll(0) }.font(.caption)
+    }
+
+    private func channelStrip(_ roles: [ChannelRole]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             let segs = FixtureProfile.segments(roles)
             if !segs.isEmpty {
                 GeometryReader { g in
@@ -227,9 +300,6 @@ struct FixtureCard: View {
                 }
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color(uiColor: .secondarySystemBackground)))
-        .onAppear { codeText = state.profiles[fixture] }
     }
 
     @State private var codeText = ""
@@ -396,8 +466,9 @@ struct ControlView: View {
 
     private func send(_ note: Int) { state.sendNote(note, channel: channel, midi: midi, destination: destination) }
 
+    /// `cols` columns when there is room, fewer (at least 44 pt wide) in narrow windows.
     private func grid(count: Int, cols: Int, note: @escaping (Int) -> Int) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: cols), spacing: 6) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 6)], spacing: 6) {
             ForEach(0..<count, id: \.self) { i in
                 Button { send(note(i)) } label: { Text("\(i + 1)").frame(maxWidth: .infinity, minHeight: 36) }
                     .buttonStyle(.bordered)
@@ -455,6 +526,18 @@ struct ChaseEditorView: View {
         if scenes.count > room { state.message = "Nur \(room) Steps eingefügt: Ein Chase hat höchstens 240 Steps." }
     }
 
+    private var addStepButton: some View {
+        Button("Step hinzufügen") { add([Dc192Image.sceneIndex(bank: bank, scene: scene)]) }
+            .buttonStyle(.borderedProminent)
+    }
+
+    private var addBankButton: some View {
+        Button("Ganze Bank \(bank + 1) hinzufügen") {
+            add((0..<Dc192Image.scenesPerBank).map { Dc192Image.sceneIndex(bank: bank, scene: $0) })
+        }
+        .buttonStyle(.bordered)
+    }
+
     var body: some View {
         List {
             Section("Step hinzufügen") {
@@ -465,13 +548,9 @@ struct ChaseEditorView: View {
                     ForEach(0..<Dc192Image.scenesPerBank, id: \.self) { Text("Szene \($0 + 1)").tag($0) }
                 }
                 .pickerStyle(.segmented)
-                HStack {
-                    Button("Step hinzufügen") { add([Dc192Image.sceneIndex(bank: bank, scene: scene)]) }
-                        .buttonStyle(.borderedProminent)
-                    Button("Ganze Bank \(bank + 1) hinzufügen") {
-                        add((0..<Dc192Image.scenesPerBank).map { Dc192Image.sceneIndex(bank: bank, scene: $0) })
-                    }
-                    .buttonStyle(.bordered)
+                ViewThatFits(in: .horizontal) {
+                    HStack { addStepButton; addBankButton }
+                    VStack(alignment: .leading) { addStepButton; addBankButton }
                 }
             }
             Section {
@@ -551,6 +630,9 @@ struct ConnectionView: View {
                 if let s = state.status {
                     LabeledContent("Firmware", value: s.fw + (s.board.map { " · \($0)" } ?? ""))
                     LabeledContent("WLAN", value: s.wifiText)
+                    if let p = s.wifiProblem {
+                        Label("Heimnetz: \(p)", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
                     if let b = s.ble { LabeledContent("Bluetooth", value: b == "off" ? "aus" : "an (\(s.ble_name ?? ""))") }
                     LabeledContent("Abbild in der Bridge", value: s.image_valid ? "vorhanden" : "–")
                 } else if let e = state.statusError {
@@ -562,10 +644,12 @@ struct ConnectionView: View {
             Section {
                 NavigationLink("Bridge-Einstellungen") { BridgeSettingsView() }
                     .disabled(state.status == nil)
+                NavigationLink("Diagnose") { DiagnosticsView() }
             } footer: {
                 Text("WLAN, Bluetooth, Namen, Passwörter, Sendepause, Baudrate und MIDI-Ausgang der Bridge.")
             }
         }
+        .keyboardDoneButton()
         .navigationTitle("Verbindung")
         .onAppear { if state.mode == .wifi { browser.start() } }
         .onDisappear { browser.stop(); state.ble.stopScan() }
@@ -641,6 +725,17 @@ struct BridgeSettingsView: View {
     @State private var txGap = 50
     @State private var baud = 37500
     @State private var midiPin = 7
+    @State private var networks: [WifiNetwork] = []
+    @State private var scanning = false
+
+    private func scan() async {
+        scanning = true
+        defer { scanning = false }
+        do {
+            networks = try await state.bridge.scanWifi()
+            if networks.isEmpty { state.message = "Die Bridge findet keine 2,4-GHz-Netze." }
+        } catch { state.message = "Netze suchen: \(error.localizedDescription)" }
+    }
 
     var body: some View {
         Form {
@@ -652,8 +747,23 @@ struct BridgeSettingsView: View {
 
                 Section {
                     Toggle("WLAN", isOn: $wifiOn)
-                    TextField("Heimnetz (SSID, leer = keins)", text: $ssid)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    HStack {
+                        TextField("Heimnetz (SSID, leer = keins)", text: $ssid)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button {
+                            Task { await scan() }
+                        } label: {
+                            if scanning { ProgressView() } else { Label("Netze suchen", systemImage: "wifi") .labelStyle(.iconOnly) }
+                        }
+                        .disabled(scanning)
+                        .accessibilityLabel("Netze suchen")
+                    }
+                    if !networks.isEmpty {
+                        Picker("Gefundene Netze", selection: $ssid) {
+                            if !networks.contains(where: { $0.ssid == ssid }) { Text(ssid.isEmpty ? "–" : ssid).tag(ssid) }
+                            ForEach(networks) { Text($0.label).tag($0.ssid) }
+                        }
+                    }
                     SecureField(c.pass_set ? "Passwort (gespeichert – leer = unverändert)" : "Passwort", text: $pass)
                     Toggle("Eigenes Netz, wenn Heimnetz fehlt", isOn: $apOn)
                     TextField("Name des eigenen Netzes", text: $apSsid)
@@ -692,6 +802,7 @@ struct BridgeSettingsView: View {
                 ProgressView("Lade Einstellungen …")
             }
         }
+        .keyboardDoneButton()
         .navigationTitle("Bridge-Einstellungen")
         .overlay { if busy { ProgressView().controlSize(.large) } }
         .task { await load() }
@@ -780,6 +891,59 @@ struct BridgeSettingsView: View {
             state.message = "Die Bridge ist neu gestartet. Automatisch wiederverbinden hat nicht geklappt – bitte auf der Seite „Verbindung“ neu verbinden."
             dismiss()
         }
+    }
+}
+
+// MARK: - Diagnostics
+
+struct DiagnosticsView: View {
+    @EnvironmentObject var state: AppState
+    @State private var bridgeText = ""
+    @State private var loading = false
+
+    private var fullText: String {
+        let info = Bundle.main.infoDictionary
+        var t = "DC-192 iPad-App \(info?["CFBundleShortVersionString"] as? String ?? "?") · iOS \(UIDevice.current.systemVersion) · \(Date().formatted())\n"
+        t += "Verbindungsart: \(state.mode.rawValue), Adresse \(state.host)\n\n"
+        t += bridgeText.isEmpty ? "== Bridge: nicht geladen ==\n" : bridgeText
+        t += "\n== Protokoll dieser App ==\n" + (state.appLog.isEmpty ? "(leer)" : state.appLog.joined(separator: "\n"))
+        return t
+    }
+
+    var body: some View {
+        ScrollView([.vertical, .horizontal]) {
+            Text(fullText)
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+        }
+        .navigationTitle("Diagnose")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if loading { ProgressView() }
+                Button { Task { await load() } } label: { Label("Aktualisieren", systemImage: "arrow.clockwise") }
+                Button { UIPasteboard.general.string = fullText; state.message = "Diagnose kopiert." } label: { Label("Kopieren", systemImage: "doc.on.doc") }
+                ShareLink(item: fullText) { Label("Teilen", systemImage: "square.and.arrow.up") }
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        var t = "== Bridge (\(state.mode.rawValue)) ==\n"
+        do {
+            let st = try await state.bridge.status()
+            t += "Firmware \(st.fw) \(st.board ?? ""), WLAN \(st.wifiText)\n"
+            if let p = st.wifiProblem { t += "Heimnetz-Problem: \(p)\n" }
+            if let u = st.uptime_s { t += "Laufzeit \(u / 3600) h \(u / 60 % 60) min, letzter Start: \(st.reset ?? "?"), freier Speicher \((st.heap ?? 0) / 1024) KB\n" }
+            t += "Bluetooth: \(st.ble ?? "?") (\(st.ble_name ?? ""))\n"
+        } catch { t += "Status: \(error.localizedDescription)\n" }
+        t += "\n== Protokoll der Bridge ==\n"
+        do { t += try await state.bridge.log() + "\n" } catch { t += error.localizedDescription + "\n" }
+        bridgeText = t
     }
 }
 

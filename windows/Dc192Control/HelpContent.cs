@@ -52,7 +52,7 @@ BRIDGE
 • Bluetooth: „Suchen“, Bridge wählen, „Verbinden“. Braucht Bluetooth am PC. Keine Kopplung nötig.
 • WLAN: Ohne Heimnetz spannt die Bridge „DC192-Bridge“ auf (Passwort dc192bridge, http://192.168.4.1). Im Heimnetz ist sie als http://dc192.local erreichbar; dort gibt es auch eine Weboberfläche.
 • USB (nur ESP32-S3): Kabel am UART-Anschluss (CH343, z. B. COM6).
-• Bridge-Einstellungen (Seite „Verbindung“): Bluetooth und WLAN einzeln an/aus, Namen, Heimnetz, eigenes Netz, Hostname, Sendepause, Baudrate, MIDI-Pin. Nach dem Speichern startet die Bridge neu und die App verbindet sich wieder. Beide Funkwege gleichzeitig aus geht nicht.
+• Bridge-Einstellungen (Seite „Verbindung“): Bluetooth und WLAN einzeln an/aus, Namen, Heimnetz, eigenes Netz, Hostname, Sendepause, Baudrate, MIDI-Pin. Nach dem Speichern startet die Bridge neu und die App verbindet sich wieder. Beide Funkwege gleichzeitig aus geht nicht. „Netze suchen“ listet die WLANs in Reichweite der Bridge. „Diagnose …“ zeigt Status, Protokoll der Bridge und der App (z. B. warum das Heimnetz nicht verbindet) und kopiert alles in die Zwischenablage.
 • Notfall: BOOT-Taste der Bridge in den ersten 10 Sekunden nach dem Einstecken 1 Sekunde halten → WLAN (eigenes Netz) und Bluetooth wieder an.
 """;
 }

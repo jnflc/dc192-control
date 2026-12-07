@@ -24,7 +24,16 @@ final class AppState: ObservableObject {
     @Published var host: String { didSet { UserDefaults.standard.set(host, forKey: "host") } }
     @Published var status: BridgeStatus?
     @Published var statusError: String?
-    @Published var message: String?
+    @Published var message: String? { didSet { if let m = message { log(m) } } }
+    /// App-side event log for the diagnostics view.
+    @Published private(set) var appLog: [String] = []
+
+    func log(_ text: String) {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        appLog.append("\(f.string(from: Date())) \(text.replacingOccurrences(of: "\n", with: " | "))")
+        if appLog.count > 300 { appLog.removeFirst(appLog.count - 300) }
+    }
     /// Lamp channel layout per fixture slot (FixtureProfile code), stored in the app only.
     @Published var profiles: [String] { didSet { UserDefaults.standard.set(profiles, forKey: "profiles") } }
 
@@ -91,8 +100,16 @@ final class AppState: ObservableObject {
             statusError = bleDevice == nil ? "Keine Bridge gewählt – bitte suchen." : "Nicht per Bluetooth verbunden."
             return
         }
-        do { status = try await bridge.status(); statusError = nil }
-        catch { status = nil; statusError = error.localizedDescription }
+        do {
+            let st = try await bridge.status()
+            if status == nil { log("Bridge erreichbar: Firmware \(st.fw), WLAN \(st.wifi)\(st.wifiProblem.map { " – \($0)" } ?? "")") }
+            status = st
+            statusError = nil
+        } catch {
+            if status != nil || statusError != error.localizedDescription { log("Bridge nicht erreichbar: \(error.localizedDescription)") }
+            status = nil
+            statusError = error.localizedDescription
+        }
     }
 
     /// Reconnects automatically: after a Bluetooth drop, and by polling the WLAN bridge every few seconds.
@@ -100,6 +117,7 @@ final class AppState: ObservableObject {
         ble.onUnexpectedDisconnect = { [weak self] in
             guard let self else { return }
             self.status = nil
+            self.log("Bluetooth-Verbindung verloren")
             self.statusError = "Verbindung verloren – verbinde automatisch neu …"
             self.startReconnect()
         }
@@ -129,6 +147,7 @@ final class AppState: ObservableObject {
                 tries += 1
                 await self.connectBle(id, manual: false)
                 if self.ble.connected { break }
+                if tries == 1 || tries % 10 == 0 { self.log("Neuverbindung Versuch \(tries): \(self.statusError ?? "?")") }
                 self.statusError = "Verbindung verloren – verbinde automatisch neu (Versuch \(tries)) …"
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
@@ -141,6 +160,7 @@ final class AppState: ObservableObject {
         userDisconnected = true
         reconnectTask?.cancel()
         ble.disconnect()
+        log("Getrennt (Knopf „Trennen“)")
         status = nil
         statusError = "Getrennt."
     }
@@ -161,8 +181,10 @@ final class AppState: ObservableObject {
             statusError = nil
             try await ble.connect(id)
             bleDevice = id.uuidString
+            log("Bluetooth verbunden: \(ble.connectedName)")
         } catch {
             status = nil
+            if manual { log("Bluetooth-Verbindung fehlgeschlagen: \(error.localizedDescription)") }
             statusError = error.localizedDescription
             return
         }

@@ -14,8 +14,12 @@ namespace Dc192Control.Core;
 public sealed record BridgeStatus(
     string Firmware, bool ImageValid, int RxPackets, bool RxComplete, int RxIdleMs,
     int TxState, int TxPos, int TxTotal, string Wifi, string Ip, string Ssid,
-    string Board = "", string Ble = "", string BleName = "", string Host = "")
+    string Board = "", string Ble = "", string BleName = "", string Host = "",
+    string WifiError = "", int Rssi = 0, int UptimeS = 0, int Heap = 0, string Reset = "", string ApIp = "")
 {
+    /// <summary>Raw JSON as sent by the bridge (for the diagnostics view).</summary>
+    public string Raw { get; init; } = "";
+
     public static BridgeStatus Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -25,7 +29,21 @@ public sealed record BridgeStatus(
         bool B(string k) => r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
         return new BridgeStatus(S("fw"), B("image_valid"), I("rx_packets"), B("rx_complete"), I("rx_idle_ms"),
             I("tx_state"), I("tx_pos"), I("tx_total"), S("wifi"), S("ip"), S("ssid"),
-            S("board"), S("ble"), S("ble_name"), S("host"));
+            S("board"), S("ble"), S("ble_name"), S("host"),
+            S("wifi_error"), I("rssi"), I("uptime_s"), I("heap"), S("reset"), S("ap_ip")) { Raw = json };
+    }
+}
+
+public sealed record WifiNetwork(string Ssid, int Rssi, int Channel, bool Open)
+{
+    public override string ToString() => $"{Ssid}  ({Rssi} dBm, Kanal {Channel}{(Open ? ", offen" : "")})";
+
+    public static List<WifiNetwork> ParseList(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.EnumerateArray().Select(e => new WifiNetwork(
+            e.GetProperty("ssid").GetString() ?? "", e.GetProperty("rssi").GetInt32(),
+            e.GetProperty("ch").GetInt32(), e.GetProperty("open").GetBoolean())).ToList();
     }
 }
 
@@ -47,6 +65,10 @@ public interface IBridge : IDisposable
     /// <summary>Stores settings; throws with the bridge's messages if a value is rejected.</summary>
     Task SetConfigAsync(IReadOnlyList<KeyValuePair<string, string>> values, CancellationToken ct = default);
     Task RestartAsync(CancellationToken ct = default);
+    /// <summary>Event log of the bridge (firmware 3.2+).</summary>
+    Task<string> GetLogAsync(CancellationToken ct = default);
+    /// <summary>WLAN networks the bridge can see (firmware 3.2+).</summary>
+    Task<List<WifiNetwork>> ScanWifiAsync(CancellationToken ct = default);
 }
 
 /// <summary>Line-based command protocol of the bridge (USB serial console and Bluetooth LE).</summary>
@@ -207,6 +229,27 @@ public abstract class LineBridge : IBridge
     public Task RestartAsync(CancellationToken ct = default)
         => Locked(() => CommandAsync("RESTART", l => l.StartsWith("# OK restart"), 3000, ct), ct);
 
+    public Task<string> GetLogAsync(CancellationToken ct = default) => Locked(async () =>
+    {
+        var sb = new StringBuilder();
+        try
+        {
+            _collector = l => { if (l.StartsWith("# L ")) sb.AppendLine(l[4..]); };
+            var r = await CommandAsync("LOG", l => l == "# LOG END" || l.StartsWith("# ERR"), 5000, ct);
+            if (r.StartsWith("# ERR")) throw new InvalidOperationException("Die Firmware der Bridge hat noch kein Protokoll (Version 3.2 nötig).");
+        }
+        finally { _collector = null; }
+        return sb.ToString();
+    }, ct);
+
+    public Task<List<WifiNetwork>> ScanWifiAsync(CancellationToken ct = default) => Locked(async () =>
+    {
+        var r = await CommandAsync("WIFISCAN", l => l.StartsWith("# SCAN ") || l.StartsWith("# ERR"), 15000, ct);
+        if (r.StartsWith("# ERR scan: ")) throw new InvalidOperationException(r[12..]);
+        if (r.StartsWith("# ERR")) throw new InvalidOperationException("Die Firmware der Bridge kann noch keine Netze suchen (Version 3.2 nötig).");
+        return WifiNetwork.ParseList(r[7..]);
+    }, ct);
+
     public abstract void Dispose();
 }
 
@@ -256,7 +299,48 @@ public sealed class HttpBridge : IBridge
     }
 
     public async Task<BridgeStatus> GetStatusAsync(CancellationToken ct = default)
-        => BridgeStatus.Parse(await _http.GetStringAsync("api/status", ct));
+    {
+        try { return BridgeStatus.Parse(await _http.GetStringAsync("api/status", ct)); }
+        catch (HttpRequestException ex) { throw new InvalidOperationException(Explain(ex), ex); }
+        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new InvalidOperationException($"Die Bridge unter {_http.BaseAddress?.Authority} antwortet nicht (Zeitüberschreitung). Ist sie im selben Netz wie dieser PC?", ex);
+        }
+    }
+
+    /// <summary>Turns network errors into a hint what to check.</summary>
+    private string Explain(HttpRequestException ex)
+    {
+        string host = _http.BaseAddress?.Host ?? "";
+        var se = ex.InnerException as System.Net.Sockets.SocketException;
+        return se?.SocketErrorCode switch
+        {
+            System.Net.Sockets.SocketError.HostNotFound or System.Net.Sockets.SocketError.NoData or System.Net.Sockets.SocketError.TryAgain =>
+                host.EndsWith(".local")
+                    ? $"„{host}“ wurde im Netz nicht gefunden. Ist die Bridge im selben WLAN wie dieser PC und mit dem Heimnetz verbunden (Status per Bluetooth prüfen)? Alternativ ihre IP-Adresse eintragen."
+                    : $"„{host}“ wurde nicht gefunden – Adresse prüfen.",
+            System.Net.Sockets.SocketError.ConnectionRefused => $"{host} lehnt die Verbindung ab – das ist vermutlich nicht die Bridge.",
+            System.Net.Sockets.SocketError.TimedOut or System.Net.Sockets.SocketError.HostUnreachable or System.Net.Sockets.SocketError.NetworkUnreachable =>
+                $"{host} ist nicht erreichbar. Ist die Bridge eingeschaltet und im selben Netz? Im eigenen Netz der Bridge lautet die Adresse 192.168.4.1.",
+            _ => $"WLAN-Verbindung zur Bridge fehlgeschlagen: {ex.Message}",
+        };
+    }
+
+    public async Task<string> GetLogAsync(CancellationToken ct = default)
+    {
+        var r = await _http.GetAsync("api/log", ct);
+        if (!r.IsSuccessStatusCode) throw new InvalidOperationException("Die Firmware der Bridge hat noch kein Protokoll (Version 3.2 nötig).");
+        return await r.Content.ReadAsStringAsync(ct);
+    }
+
+    public async Task<List<WifiNetwork>> ScanWifiAsync(CancellationToken ct = default)
+    {
+        var r = await _http.GetAsync("api/scan", ct);
+        var body = await r.Content.ReadAsStringAsync(ct);
+        if (r.StatusCode == System.Net.HttpStatusCode.NotFound) throw new InvalidOperationException("Die Firmware der Bridge kann noch keine Netze suchen (Version 3.2 nötig).");
+        if (!r.IsSuccessStatusCode) throw new InvalidOperationException(body);
+        return WifiNetwork.ParseList(body);
+    }
 
     private async Task PostAsync(string path, HttpContent? content, CancellationToken ct)
     {

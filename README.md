@@ -87,5 +87,7 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | Windows: Bridge-Einstellungen | gegen eine nachgebaute Bridge (HTTP) geprüft: laden, ändern, speichern, Neustart, automatisch wiederverbinden |
 | iOS: Bluetooth + Bridge-Einstellungen | nur gebaut |
 | Farbwahl inkl. Segmente | Windows geprüft (Anzeige, Farbrad, Segmentleisten); iOS nur gebaut |
+| Diagnose, WLAN-Fehlergrund, Netzsuche (Firmware 3.2) | Firmware baut; Windows gegen nachgebaute Bridge geprüft (Status, Protokoll, Netzsuche, verständliche Fehlermeldungen); iOS nur gebaut; am echten C3 noch nicht getestet (muss neu geflasht werden) |
+| iPad: Tastatur ausblenden, kleine Fenster | nur gebaut (Tippen außerhalb eines Textfelds blendet die Tastatur aus; Szenen-, Geräte- und Live-Ansicht brechen in schmalen Fenstern um, Fader scrollen seitlich) |
 
 Falls das Schreiben einmal abbricht, mit größerer Pause senden: `python tools/dc192_link.py COM6 write datei.bin` verwendet 50 ms, der serielle Befehl `SEND 200` 200 ms.

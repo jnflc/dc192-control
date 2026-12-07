@@ -13,8 +13,10 @@
 #include "config.h"
 #include "ble.h"
 #include "link.h"
+#include "blog.h"
+#include <esp_system.h>
 
-static const char* FW_VERSION = "3.1.0";
+static const char* FW_VERSION = "3.2.0";
 
 #if HAS_SERIAL_CONSOLE
 static HardwareSerial& MIDI_UART = Serial2;
@@ -28,6 +30,57 @@ static bool g_apMode = false;
 static size_t g_upload = 0;
 static bool g_uploadOk = false;
 static uint32_t g_restartAt = 0;
+static volatile int g_wifiReason = 0;     // last station disconnect reason (0 = none)
+static volatile bool g_wifiGotIp = false;
+
+static const char* resetReasonText() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "Einschalten";
+    case ESP_RST_SW: return "Neustart (Software)";
+    case ESP_RST_PANIC: return "Absturz";
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "Watchdog";
+    case ESP_RST_BROWNOUT: return "Unterspannung";
+    case ESP_RST_DEEPSLEEP: return "Tiefschlaf";
+    case ESP_RST_EXT: return "Reset-Taste";
+    default: return "unbekannt";
+  }
+}
+
+// Station disconnect reasons (esp_wifi_types.h) in plain words.
+static String wifiReasonText(int r) {
+  switch (r) {
+    case 0: return "";
+    case 201: return "Netz \"" + g_cfg.ssid + "\" nicht gefunden (Name falsch, zu weit weg oder nur 5 GHz - die Bridge kann nur 2,4 GHz)";
+    case 202: case 2: return "Anmeldung abgelehnt - Passwort falsch?";
+    case 15: case 204: return "Passwort falsch? (Schluesselaustausch fehlgeschlagen)";
+    case 203: return "Router hat die Verbindung abgelehnt (Zuordnung fehlgeschlagen)";
+    case 205: return "Verbindung fehlgeschlagen";
+    case 200: return "Funkverbindung zum Router verloren (Signal zu schwach?)";
+    case 8: return "Verbindung beendet";
+    default: return "WLAN-Fehler (Grund " + String(r) + ")";
+  }
+}
+
+static void onWifiEvent(arduino_event_id_t ev, arduino_event_info_t info) {
+  switch (ev) {
+    case ARDUINO_EVENT_WIFI_STA_CONNECTED: blog("WLAN: mit %s verbunden, warte auf IP", g_cfg.ssid.c_str()); break;
+    case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+      g_wifiReason = 0; g_wifiGotIp = true;
+      blog("WLAN: IP %s, Signal %d dBm", IPAddress(info.got_ip.ip_info.ip.addr).toString().c_str(), WiFi.RSSI());
+      break;
+    case ARDUINO_EVENT_WIFI_STA_DISCONNECTED: {
+      int r = info.wifi_sta_disconnected.reason;
+      g_wifiGotIp = false;
+      if (r != g_wifiReason) blog("WLAN: getrennt - %s (Grund %d)", wifiReasonText(r).c_str(), r);
+      g_wifiReason = r;
+      break;
+    }
+    case ARDUINO_EVENT_WIFI_AP_START: blog("WLAN: eigenes Netz %s offen (%s)", g_cfg.apSsid.c_str(), WiFi.softAPIP().toString().c_str()); break;
+    case ARDUINO_EVENT_WIFI_AP_STACONNECTED: blog("WLAN: Geraet hat sich mit dem eigenen Netz verbunden"); break;
+    case ARDUINO_EVENT_WIFI_AP_STADISCONNECTED: blog("WLAN: Geraet hat das eigene Netz verlassen"); break;
+    default: break;
+  }
+}
 
 // ---------- helpers ----------
 static int hexv(char c) {
@@ -52,6 +105,15 @@ static void midiSend(const uint8_t* b, size_t n) { MIDI_UART.write(b, n); MIDI_U
 
 static void scheduleRestart(uint32_t ms = 600) { g_restartAt = millis() + ms; }
 
+static String jsonEsc(const String& v) {
+  String o;
+  for (char c : v) {
+    if (c == '"' || c == '\\') { o += '\\'; o += c; }
+    else if ((uint8_t)c >= 0x20) o += c;
+  }
+  return o;
+}
+
 static String statusJson() {
   String s = "{";
   s += "\"fw\":\"" + String(FW_VERSION) + "\"";
@@ -63,18 +125,28 @@ static String statusJson() {
   s += ",\"tx_state\":" + String(g_txState);
   s += ",\"tx_pos\":" + String(g_txPos);
   s += ",\"tx_total\":" + String(IMG_PACKETS + 1);
-  s += ",\"wifi\":\"" + String(!g_wifiUp ? "off" : g_apMode ? "ap" : (WiFi.status() == WL_CONNECTED ? "sta" : "connecting")) + "\"";
-  s += ",\"ip\":\"" + String(!g_wifiUp ? "" : g_apMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString()) + "\"";
-  s += ",\"ssid\":\"" + (g_apMode ? g_cfg.apSsid : g_cfg.ssid) + "\"";
-  s += ",\"host\":\"" + g_cfg.host + "\"";
+  bool sta = g_wifiUp && WiFi.status() == WL_CONNECTED;
+  s += ",\"wifi\":\"" + String(!g_wifiUp ? "off" : sta ? "sta" : g_apMode ? "ap" : "connecting") + "\"";
+  s += ",\"ip\":\"" + String(!g_wifiUp ? "" : sta ? WiFi.localIP().toString() : g_apMode ? WiFi.softAPIP().toString() : "") + "\"";
+  s += ",\"ssid\":\"" + jsonEsc(sta || !g_apMode ? g_cfg.ssid : g_cfg.apSsid) + "\"";
+  s += ",\"ap_ip\":\"" + String(g_wifiUp && g_apMode ? WiFi.softAPIP().toString() : "") + "\"";
+  s += ",\"wifi_error\":\"" + jsonEsc(sta || !g_cfg.ssid.length() ? String("") : wifiReasonText(g_wifiReason)) + "\"";
+  s += ",\"rssi\":" + String(sta ? WiFi.RSSI() : 0);
+  s += ",\"uptime_s\":" + String(millis() / 1000);
+  s += ",\"heap\":" + String(ESP.getFreeHeap());
+  s += ",\"reset\":\"" + String(resetReasonText()) + "\"";
+  s += ",\"host\":\"" + jsonEsc(g_cfg.host) + "\"";
   s += ",\"mac\":\"" + WiFi.macAddress() + "\"";
   s += ",\"ble\":\"" + String(!g_cfg.bleOn ? "off" : bleConnected() ? "connected" : "advertising") + "\"";
-  s += ",\"ble_name\":\"" + g_cfg.bleName + "\"";
+  s += ",\"ble_name\":\"" + jsonEsc(g_cfg.bleName) + "\"";
   s += "}";
   return s;
 }
 
 static void onLinkEvent(const char* ev, int a, int b) {
+  if (!strcmp(ev, "rx") && a <= 32) blog("Pult: Empfang laeuft");
+  else if (!strcmp(ev, "rxend")) blog("Pult: Empfang beendet, %d Pakete%s", a, b ? ", vollstaendig" : ", UNVOLLSTAENDIG");
+  else if (!strcmp(ev, "txend")) blog("Pult: Senden %s (%d Pakete)", b ? "fertig" : "abgebrochen", a);
 #if HAS_SERIAL_CONSOLE
   Serial.printf("# EV %s %d %d\n", ev, a, b);
 #else
@@ -87,16 +159,19 @@ static void wifiStart() {
   WiFi.persistent(false);
   g_apMode = false;
   g_wifiUp = false;
-  if (!g_cfg.wifiOn) { WiFi.mode(WIFI_OFF); return; }
+  if (!g_cfg.wifiOn) { WiFi.mode(WIFI_OFF); blog("WLAN: aus (Einstellung)"); return; }
   WiFi.setHostname(g_cfg.host.c_str());
   if (g_cfg.ssid.length()) {
     WiFi.mode(WIFI_STA);
+    blog("WLAN: verbinde mit %s", g_cfg.ssid.c_str());
     WiFi.begin(g_cfg.ssid.c_str(), g_cfg.pass.c_str());
     uint32_t t0 = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { delay(100); linkPoll(); }
   }
   // Without Bluetooth the access point is the only way in, so it is forced on.
   bool ap = WiFi.status() != WL_CONNECTED && (g_cfg.apFallback || !g_cfg.bleOn || !g_cfg.ssid.length());
+  if (g_cfg.ssid.length() && WiFi.status() != WL_CONNECTED)
+    blog("WLAN: Heimnetz nach 15 s nicht erreicht - %s", g_wifiReason ? wifiReasonText(g_wifiReason).c_str() : "keine Antwort");
   if (ap) {
     WiFi.mode(g_cfg.ssid.length() ? WIFI_AP_STA : WIFI_AP);
     if (g_cfg.apPass.length()) WiFi.softAP(g_cfg.apSsid.c_str(), g_cfg.apPass.c_str());
@@ -109,7 +184,8 @@ static void wifiStart() {
   }
   g_wifiUp = true;
   MDNS.end();
-  if (MDNS.begin(g_cfg.host.c_str())) {
+  if (!MDNS.begin(g_cfg.host.c_str())) blog("mDNS: Start fehlgeschlagen");
+  else {
     MDNS.addService("dc192", "tcp", 80);
     MDNS.addService("http", "tcp", 80);
     MDNS.addServiceTxt("dc192", "tcp", "fw", FW_VERSION);
@@ -119,6 +195,32 @@ static void wifiStart() {
                 (g_apMode ? WiFi.softAPIP() : WiFi.localIP()).toString().c_str());
 #endif
 }
+
+// Networks in range as JSON (strongest first, one entry per name); "" if WLAN is off or busy.
+static String wifiScanJson(String& err) {
+  if (!g_wifiUp) { err = "WLAN der Bridge ist aus"; return ""; }
+  if (g_txState == 1) { err = "Bridge sendet gerade an das Pult"; return ""; }
+  blog("WLAN: suche Netze");
+  int n = WiFi.scanNetworks(false, false);
+  if (n < 0) { err = "Suche fehlgeschlagen"; return ""; }
+  String s = "[";
+  int out = 0;
+  for (int i = 0; i < n && out < 25; i++) {
+    String id = WiFi.SSID(i);
+    if (!id.length()) continue;
+    bool dup = false;
+    for (int j = 0; j < i; j++) if (WiFi.SSID(j) == id && WiFi.RSSI(j) >= WiFi.RSSI(i)) { dup = true; break; }
+    if (dup) continue;
+    if (out++) s += ",";
+    s += "{\"ssid\":\"" + jsonEsc(id) + "\",\"rssi\":" + String(WiFi.RSSI(i)) + ",\"ch\":" + String(WiFi.channel(i)) +
+         ",\"open\":" + String(WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "true" : "false") + "}";
+  }
+  WiFi.scanDelete();
+  blog("WLAN: %d Netze gefunden", out);
+  return s + "]";
+}
+
+static String maskValue(const String& k, const String& v) { return k.indexOf("pass") >= 0 ? (v.length() ? "***" : "(leer)") : v; }
 
 // ---------- HTTP ----------
 static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><meta charset="utf-8">
@@ -136,7 +238,9 @@ label{display:block;margin:.4em 0}label span{display:inline-block;width:14em}inp
 <button onclick="post('/api/receive')">Empfang zurücksetzen</button>
 <h3>Einstellungen</h3><form id="cf"></form>
 <button onclick="save()">Speichern und neu starten</button>
+<h3>Protokoll</h3><button onclick="lg()">Aktualisieren</button><pre id="lg"></pre>
 <script>
+async function lg(){document.getElementById('lg').textContent=await (await fetch('/api/log')).text()}
 const F=[['host','Hostname (.local)'],['ble_name','Bluetooth-Name'],['wifi','WLAN an','b'],['ble','Bluetooth an','b'],
 ['ssid','WLAN-Netz (SSID)'],['pass','WLAN-Passwort','p'],['ap','Eigener Access Point als Rückfall','b'],['ap_ssid','Access-Point-Name'],
 ['ap_pass','Access-Point-Passwort','p'],['tx_gap','Sendepause (ms)'],['baud','Pult-Baudrate'],['midi_pin','MIDI-Ausgang (GPIO)']];
@@ -151,7 +255,7 @@ async function save(){let p=new URLSearchParams();for(const[k,l,t]of F){let e=do
  if(t=='b')p.append(k,e.checked?1:0);else if(t=='p'){if(e.value)p.append(k,e.value)}else p.append(k,e.value)}
  let r=await (await fetch('/api/config',{method:'POST',body:p})).json();
  if(!r.ok){alert(r.errors.join('\n'));return}await fetch('/api/restart',{method:'POST'});alert('Gespeichert, Bridge startet neu')}
-st();cfg();setInterval(st,2000)
+st();cfg();lg();setInterval(st,2000)
 </script></body></html>)HTML";
 
 static void cors() {
@@ -202,6 +306,13 @@ static void httpSetup() {
     midiSend(b, n);
     g_http.send(200, "text/plain", String(n));
   });
+  g_http.on("/api/log", HTTP_GET, [] { cors(); g_http.send(200, "text/plain; charset=utf-8", blogText()); });
+  g_http.on("/api/scan", HTTP_GET, [] {
+    cors();
+    String err, j = wifiScanJson(err);
+    if (err.length()) g_http.send(409, "text/plain; charset=utf-8", err);
+    else g_http.send(200, "application/json", j);
+  });
   g_http.on("/api/config", HTTP_GET, [] { cors(); g_http.send(200, "application/json", cfgJson()); });
   g_http.on("/api/config", HTTP_POST, [] {
     cors();
@@ -217,12 +328,13 @@ static void httpSetup() {
       String k = g_http.argName(i);
       if (k == "plain" || k == "wifi" && g_http.hasArg("ble") || k == "ble" && g_http.hasArg("wifi")) continue;
       String e = cfgSet(k, g_http.arg(i));
-      if (e.length()) errs += jsonStr(e) + ",";
+      if (e.length()) { errs += jsonStr(e) + ","; blog("Einstellung %s abgelehnt: %s", k.c_str(), e.c_str()); }
+      else blog("Einstellung %s = %s (WLAN)", k.c_str(), maskValue(k, g_http.arg(i)).c_str());
     }
     if (errs.length()) errs.remove(errs.length() - 1);
     g_http.send(200, "application/json", String("{\"ok\":") + (errs.length() ? "false" : "true") + ",\"errors\":[" + errs + "]}");
   });
-  g_http.on("/api/restart", HTTP_POST, [] { cors(); g_http.send(200, "text/plain", "OK"); scheduleRestart(); });
+  g_http.on("/api/restart", HTTP_POST, [] { cors(); g_http.send(200, "text/plain", "OK"); blog("Neustart angefordert (WLAN)"); scheduleRestart(); });
   g_http.on("/api/wifi", HTTP_POST, [] {  // kept for older app versions
     cors();
     cfgSet("ssid", g_http.arg("ssid"));
@@ -266,8 +378,13 @@ static void handleLine(String s, Print& out) {
     String k = sp < 0 ? a : a.substring(0, sp);
     String v = sp < 0 ? "" : a.substring(sp + 1);
     String e = cfgSet(k, v);
-    if (e.length()) out.println("# ERR set " + k + ": " + e);
-    else out.println("# OK set " + k);
+    if (e.length()) { out.println("# ERR set " + k + ": " + e); blog("Einstellung %s abgelehnt: %s", k.c_str(), e.c_str()); }
+    else { out.println("# OK set " + k); blog("Einstellung %s = %s", k.c_str(), maskValue(k, v).c_str()); }
+  } else if (s == "LOG") { blogDump(out, "# L "); out.println("# LOG END"); }
+  else if (s == "WIFISCAN") {
+    String err, j = wifiScanJson(err);
+    if (err.length()) out.println("# ERR scan: " + err);
+    else out.println("# SCAN " + j);
   } else if (s == "GET") dumpImage(out);
   else if (s.startsWith("PUT ")) {  // PUT aaaa <256 hex>
     uint32_t a = strtoul(s.substring(4, 8).c_str(), nullptr, 16);
@@ -304,9 +421,9 @@ static void handleLine(String s, Print& out) {
   } else if (s.startsWith("FEED ")) {  // test: inject text as if received from the console
     linkFeed(s.c_str() + 5, s.length() - 5);
     out.println("# OK feed");
-  } else if (s == "R" || s == "RESTART") { out.println("# OK restart"); scheduleRestart(); }
+  } else if (s == "R" || s == "RESTART") { out.println("# OK restart"); blog("Neustart angefordert"); scheduleRestart(); }
   else if (s == "FACTORY") { cfgFactoryReset(); out.println("# OK factory"); scheduleRestart(); }
-  else out.println("# ERR unknown (INFO CFG SET GET PUT SEND ABORT RX MIDI LVL RESTART FACTORY)");
+  else out.println("# ERR unknown (INFO CFG SET LOG WIFISCAN GET PUT SEND ABORT RX MIDI LVL RESTART FACTORY)");
 }
 
 // BOOT button pressed for 1 s within 10 s after start: WLAN, Bluetooth and access point back on.
@@ -316,7 +433,7 @@ static void rescueCheck() {
   if (done || millis() > 10000) return;
   if (digitalRead(PIN_BOOT_BTN) == LOW) {
     if (!downSince) downSince = millis();
-    else if (millis() - downSince > 1000) { cfgRescue(); done = true; scheduleRestart(200); }
+    else if (millis() - downSince > 1000) { cfgRescue(); blog("BOOT-Taste: WLAN und Bluetooth wieder an"); done = true; scheduleRestart(200); }
   } else downSince = 0;
 }
 
@@ -326,7 +443,12 @@ void setup() {
   Serial.setTxBufferSize(4096);
   Serial.begin(921600);
 #endif
+  blogBegin();
   cfgLoad();
+  blog("Start: Firmware %s (%s), Grund: %s", FW_VERSION, BOARD_NAME, resetReasonText());
+  blog("Einstellungen: WLAN %s, Bluetooth %s, Heimnetz %s", g_cfg.wifiOn ? "an" : "aus", g_cfg.bleOn ? "an" : "aus",
+       g_cfg.ssid.length() ? g_cfg.ssid.c_str() : "(keins)");
+  WiFi.onEvent(onWifiEvent);
   MIDI_UART.begin(31250, SERIAL_8N1, -1, g_cfg.midiPin);
   pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
   linkSetEventHandler(onLinkEvent);
@@ -351,6 +473,8 @@ void loop() {
     else if (ch != '\r') line += ch;
   }
 #endif
+  static bool bleWas = false;
+  if (bleConnected() != bleWas) { bleWas = !bleWas; blog("Bluetooth: %s", bleWas ? "App verbunden" : "App getrennt"); }
   if (g_cfg.bleOn) {
     String l;
     while (bleReadLine(l)) { handleLine(l, g_bleOut); g_bleOut.flush(); }

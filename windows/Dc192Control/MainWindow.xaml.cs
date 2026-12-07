@@ -504,8 +504,18 @@ public sealed partial class MainWindow : Window
         LoadScene();
     }
 
+    // ----- app-side event log (shown in "Diagnose") -----
+    private readonly List<string> _appLog = new();
+
+    private void AppLog(string text)
+    {
+        _appLog.Add($"{DateTime.Now:HH:mm:ss} {text.Replace("\n", " | ")}");
+        if (_appLog.Count > 300) _appLog.RemoveRange(0, _appLog.Count - 300);
+    }
+
     private void ShowInfo(string msg, InfoBarSeverity sev, string? title = null)
     {
+        if (sev is InfoBarSeverity.Error or InfoBarSeverity.Warning) AppLog($"{(sev == InfoBarSeverity.Error ? "Fehler" : "Hinweis")}: {(title != null ? title + ": " : "")}{msg}");
         Info.Title = title ?? "";
         Info.Message = msg;
         Info.Severity = sev;
@@ -872,6 +882,7 @@ public sealed partial class MainWindow : Window
 
     private void LoseConnection()
     {
+        AppLog("Verbindung verloren" + (_bridge != null ? $" ({_bridge.Description})" : ""));
         _bridge?.Dispose();
         _bridge = null;
         _cfg = null;
@@ -955,6 +966,7 @@ public sealed partial class MainWindow : Window
         var sb = new StringBuilder($"Verbunden: {b.Description}\nFirmware {st.Firmware}");
         if (st.Board != "") sb.Append($" · {st.Board}");
         sb.Append($"\nWLAN: {WifiText(st)}");
+        if (st.WifiError != "" && st.Wifi != "sta") sb.Append($"\n⚠ Heimnetz: {st.WifiError}");
         if (st.Ble != "") sb.Append($" · Bluetooth: {(st.Ble == "off" ? "aus" : "an")} ({st.BleName})");
         return sb.ToString();
     }
@@ -963,7 +975,7 @@ public sealed partial class MainWindow : Window
     {
         "off" => "aus",
         "ap" => $"eigenes Netz {st.Ssid} ({st.Ip})",
-        "sta" => $"{st.Ssid} ({st.Ip}{(st.Host != "" ? ", " + st.Host + ".local" : "")})",
+        "sta" => $"{st.Ssid} ({st.Ip}{(st.Host != "" ? ", " + st.Host + ".local" : "")}{(st.Rssi != 0 ? $", {st.Rssi} dBm" : "")})",
         "connecting" => $"verbinde mit {st.Ssid} …",
         _ => $"{st.Wifi} {st.Ssid} {st.Ip}".Trim(),
     };
@@ -1013,6 +1025,7 @@ public sealed partial class MainWindow : Window
             _wantConnected = true;
             _healthFails = 0;
             ConnStatus.Text = StatusLine(b, st);
+            AppLog($"Verbunden: {b.Description}, Firmware {st.Firmware}, WLAN {st.Wifi}{(st.WifiError != "" ? " (" + st.WifiError + ")" : "")}");
             UpdateSceneButtons();
             return true;
         }
@@ -1020,6 +1033,7 @@ public sealed partial class MainWindow : Window
         {
             b?.Dispose();
             ConnStatus.Text = "Nicht verbunden: " + ex.Message;
+            AppLog("Verbindung fehlgeschlagen: " + ex.Message);
             if (!quiet) ShowInfo(ex.Message, InfoBarSeverity.Error, "Verbindung fehlgeschlagen");
             UpdateSceneButtons();
             return false;
@@ -1030,6 +1044,7 @@ public sealed partial class MainWindow : Window
 
     private void Disconnect_Click(object sender, RoutedEventArgs e)
     {
+        AppLog("Getrennt (Knopf „Trennen“)");
         _wantConnected = false;
         _bridge?.Dispose();
         _bridge = null;
@@ -1150,6 +1165,80 @@ public sealed partial class MainWindow : Window
         await Task.Delay(ConnMode.SelectedIndex == ModeWifi ? 8000 : 4000);
         if (await TryConnectAsync(true)) ShowInfo("Einstellungen gespeichert, Bridge neu gestartet und wieder verbunden.", InfoBarSeverity.Success);
         else ShowInfo("Die Bridge ist neu gestartet. Automatisch wiederverbinden hat nicht geklappt – bitte Verbindungsart/Adresse prüfen und „Verbinden“ drücken.", InfoBarSeverity.Warning);
+    }
+
+    // ----- diagnostics -----
+    private async void Diagnose_Click(object sender, RoutedEventArgs e)
+    {
+        var sb = new StringBuilder();
+        var ver = typeof(MainWindow).Assembly.GetName().Version;
+        sb.AppendLine($"DC-192 Control {ver} · {Environment.OSVersion} · {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"Verbindungsart: {(ConnMode.SelectedItem as string) ?? "?"} · gespeichert: Modus {_settings.Mode}, Port {_settings.Port}, Adresse {_settings.Host}, Bluetooth {_settings.BleName}");
+        sb.AppendLine();
+        if (_bridge is IBridge b)
+        {
+            sb.AppendLine($"== Bridge ({b.Description}) ==");
+            try
+            {
+                var st = await b.GetStatusAsync();
+                sb.AppendLine(st.Raw);
+                sb.AppendLine($"Laufzeit {TimeSpan.FromSeconds(st.UptimeS):d\\.hh\\:mm\\:ss}, letzter Start: {st.Reset}, freier Speicher {st.Heap / 1024} KB");
+            }
+            catch (Exception ex) { sb.AppendLine("Status: " + ex.Message); }
+            sb.AppendLine();
+            sb.AppendLine("== Protokoll der Bridge ==");
+            try { sb.AppendLine((await b.GetLogAsync()).TrimEnd()); }
+            catch (Exception ex) { sb.AppendLine(ex.Message); }
+        }
+        else sb.AppendLine("== Bridge: nicht verbunden ==");
+        sb.AppendLine();
+        sb.AppendLine("== Protokoll dieser App ==");
+        sb.AppendLine(_appLog.Count == 0 ? "(leer)" : string.Join("\n", _appLog));
+        string text = sb.ToString();
+
+        var box = new TextBox
+        {
+            Text = text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
+            FontFamily = new FontFamily("Consolas"), FontSize = 12, Height = 460, Width = 760,
+        };
+        ScrollViewer.SetHorizontalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        var dlg = new ContentDialog
+        {
+            Title = "Diagnose", Content = box, PrimaryButtonText = "Kopieren", CloseButtonText = "Schließen",
+            XamlRoot = Content.XamlRoot,
+        };
+        dlg.Resources["ContentDialogMaxWidth"] = 900.0;
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary)
+        {
+            var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            dp.SetText(text);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);
+            ShowInfo("Diagnose in die Zwischenablage kopiert.", InfoBarSeverity.Success);
+        }
+    }
+
+    private async void CfgScan_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await EnsureBridgeAsync()) return;
+        CfgScanButton.IsEnabled = false;
+        var old = CfgScanButton.Content;
+        CfgScanButton.Content = "Suche …";
+        try
+        {
+            var nets = await _bridge!.ScanWifiAsync();
+            var fly = new MenuFlyout();
+            if (nets.Count == 0) fly.Items.Add(new MenuFlyoutItem { Text = "Keine 2,4-GHz-Netze gefunden", IsEnabled = false });
+            foreach (var n in nets)
+            {
+                var item = new MenuFlyoutItem { Text = n.ToString() };
+                item.Click += (_, _) => { CfgSsid.Text = n.Ssid; CfgPass.Focus(FocusState.Programmatic); };
+                fly.Items.Add(item);
+            }
+            fly.ShowAt(CfgScanButton);
+        }
+        catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error, "Netze suchen"); }
+        finally { CfgScanButton.IsEnabled = true; CfgScanButton.Content = old; }
     }
 
     // ===================== live control (MIDI) =====================

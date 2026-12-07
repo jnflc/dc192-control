@@ -106,6 +106,8 @@ python -m esptool --chip esp32c3 write_flash 0x0 dc192-bridge-c3-merged.bin
 | `MIDI <hex>` | Bytes am DIN-MIDI-Ausgang senden |
 | `LVL` | Leitungspegel in mV (nur S3) |
 | `FEED <text>` | Test: Text so einspeisen, als käme er vom Pult |
+| `LOG` | Ereignisprotokoll der Bridge (`# L …`-Zeilen, dann `# LOG END`) |
+| `WIFISCAN` | WLAN-Netze in Reichweite (`# SCAN [{"ssid","rssi","ch","open"},…]` oder `# ERR scan: …`) |
 
 Ereignisse: `# EV rx n idx`, `# EV rxend n komplett`, `# EV tx pos gesamt`, `# EV txend pos ok`.
 
@@ -137,5 +139,13 @@ Die Bridge bietet eine MTU bis 517 Byte an. Keine Kopplung nötig. Beide Apps ve
 | POST | `/api/abort` | abbrechen |
 | POST | `/api/midi` | Body = Hex-Bytes |
 | POST | `/api/wifi` | `ssid=…&pass=…` (alt), danach Neustart |
+| GET | `/api/log` | Ereignisprotokoll (Text) |
+| GET | `/api/scan` | WLAN-Netze in Reichweite (JSON; 409 mit Meldung, während ans Pult gesendet wird) |
+
+## Diagnose (ab Firmware 3.2)
+
+- Der Status (`INFO`, `/api/status`) enthält zusätzlich `wifi_error` (Grund, warum das Heimnetz nicht verbindet, z. B. „Passwort falsch“ oder „Netz nicht gefunden“), `rssi`, `ap_ip`, `uptime_s`, `heap` und `reset` (Grund des letzten Neustarts).
+- Die Bridge führt ein Protokoll der letzten 80 Ereignisse im RAM: WLAN-Verbindung und -Fehler, Bluetooth verbinden/trennen, Einstellungen (Passwörter maskiert), Neustart, Pult-Übertragungen. Abrufbar über `LOG`, `/api/log`, die Weboberfläche („Protokoll“) und in beiden Apps über „Diagnose“. Dort steht auch das App-Protokoll; „Kopieren“ bzw. „Teilen“ gibt alles als Text weiter.
+- Beide Apps zeigen den WLAN-Fehler in der Statuszeile und haben neben dem SSID-Feld eine Netzsuche.
 
 mDNS: `<host>.local`, Dienst `_dc192._tcp`. Eigenes Netz: **DC192-Bridge**, Passwort `dc192bridge`, IP 192.168.4.1.

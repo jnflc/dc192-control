@@ -417,6 +417,26 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
     func restart() async throws {
         _ = try await locked { try await command("RESTART") { $0.hasPrefix("# OK restart") } }
     }
+
+    func log() async throws -> String {
+        try await locked { () async throws -> String in
+            var lines: [String] = []
+            q.sync { collector = { l in if l.hasPrefix("# L ") { lines.append(String(l.dropFirst(4))) } } }
+            defer { q.sync { collector = nil } }
+            let r = try await command("LOG", timeout: 10) { $0 == "# LOG END" || $0.hasPrefix("# ERR") }
+            if r.hasPrefix("# ERR") { throw BridgeError.http("Die Firmware der Bridge hat noch kein Protokoll (Version 3.2 nötig).") }
+            return q.sync { lines.joined(separator: "\n") }
+        }
+    }
+
+    func scanWifi() async throws -> [WifiNetwork] {
+        try await locked { () async throws -> [WifiNetwork] in
+            let r = try await command("WIFISCAN", timeout: 20) { $0.hasPrefix("# SCAN ") || $0.hasPrefix("# ERR") }
+            if r.hasPrefix("# ERR scan: ") { throw BridgeError.http(String(r.dropFirst(12))) }
+            if r.hasPrefix("# ERR") { throw BridgeError.http("Die Firmware der Bridge kann noch keine Netze suchen (Version 3.2 nötig).") }
+            return try JSONDecoder().decode([WifiNetwork].self, from: Data(r.dropFirst(7).utf8))
+        }
+    }
 }
 
 /// Serialises commands so replies are not mixed up.
