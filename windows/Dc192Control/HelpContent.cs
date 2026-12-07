@@ -20,6 +20,7 @@ GERÄTE
 • Kanalarten: Farben (Rot, Grün, Blau, Weiß, Amber, UV), Helligkeit, Strobe, „Regler“ (0–255), „Schalter (an/aus)“ mit je einem DMX-Wert für An und Aus (z. B. Nebel: An = 255, Aus = 0) und „Auswahl (feste Werte)“ mit benannten Werten aus dem Handbuch (z. B. Programm: Aus = 0, Sound = 100, Auto = 200).
 • Jeder Kanal kann einen eigenen Namen bekommen (z. B. „Pan“, „Lüfter“). Benannte Regler, Schalter und Auswahlen stehen direkt auf der Gerätekarte.
 • Kombinierte Geräte, z. B. eine Nebelmaschine mit Licht: „Baustein anhängen“ fügt hinten Kanäle an (RGB, Dimmer, Strobe, Nebel, Schalter, Regler, Auswahl, Pan + Tilt). Das ×-Symbol entfernt einen Kanal; die folgenden rücken nach.
+• Mehrteilige Geräte, z. B. eine Multibar mit einem DMX-Anschluss, aber mehreren Scheinwerfern: „Mehrteiliges Gerät“ legt jedes Teil als eigenes Gerät an und die gemeinsamen Kanäle (Speed, Modus …) als Gerät „Steuerung“, alle in derselben Gruppe. In den Szenen stehen sie zusammen in einer Karte: oben die gemeinsamen Regler, darunter ein Farbknopf je Teil und „Farbe für alle Teile“. Über das Feld „Gruppe“ fasst du auch vorhandene Geräte zusammen.
 • Überschneiden sich zwei Geräte, erscheint ein Warnzeichen. Die Übersicht „Belegung“ zeigt alle 192 Kanäle, eine Zeile pro FIXTURE-Taste am Pult.
 • „Exportieren“ speichert die Geräteliste als .json-Datei; die iPad-App liest sie mit „Importieren“ (und umgekehrt).
 • Die Geräte werden nur in der App gespeichert, nicht im Pult. Die Lampentypen älterer Versionen werden beim ersten Start automatisch zu Geräten.

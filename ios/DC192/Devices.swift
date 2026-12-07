@@ -47,11 +47,13 @@ struct Device: Codable, Identifiable, Hashable {
     var code: String
     /// Names, switch values and selection entries per channel (0-based).
     var extras: [ChannelExtra] = []
+    /// Devices with the same group (e.g. the parts of a multibar and its shared speed control) share one card in the scenes.
+    var group: String? = nil
 
-    enum CodingKeys: String, CodingKey { case id, name, address, channels, code, extras }
+    enum CodingKeys: String, CodingKey { case id, name, address, channels, code, extras, group }
 
-    init(id: UUID = UUID(), name: String, address: Int, channels: Int, code: String, extras: [ChannelExtra] = []) {
-        self.id = id; self.name = name; self.address = address; self.channels = channels; self.code = code; self.extras = extras
+    init(id: UUID = UUID(), name: String, address: Int, channels: Int, code: String, extras: [ChannelExtra] = [], group: String? = nil) {
+        self.id = id; self.name = name; self.address = address; self.channels = channels; self.code = code; self.extras = extras; self.group = group
     }
 
     init(from decoder: Decoder) throws {
@@ -62,6 +64,7 @@ struct Device: Codable, Identifiable, Hashable {
         channels = try c.decodeIfPresent(Int.self, forKey: .channels) ?? 1
         code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
         extras = try c.decodeIfPresent([ChannelExtra].self, forKey: .extras) ?? []
+        group = try c.decodeIfPresent(String.self, forKey: .group)
     }
 
     var base: Int { address - 1 }
@@ -82,6 +85,14 @@ struct Device: Codable, Identifiable, Hashable {
         if !e.isEmpty { extras.append(e); extras.sort { $0.ch < $1.ch } }
     }
 
+    /// Name inside its group card: "Multibar Teil 2" in group "Multibar" → "Teil 2".
+    var shortName: String {
+        guard let g = group?.trimmingCharacters(in: .whitespaces), !g.isEmpty,
+              name.lowercased().hasPrefix(g.lowercased() + " ") else { return name }
+        let rest = String(name.dropFirst(g.count + 1)).trimmingCharacters(in: CharacterSet(charactersIn: " -–"))
+        return rest.isEmpty ? name : rest
+    }
+
     func hasName(_ ch: Int) -> Bool { !(extra(ch)?.name ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
 
     /// Name shown for one channel: its own name, else the role.
@@ -97,6 +108,8 @@ struct Device: Codable, Identifiable, Hashable {
 
     mutating func clamp() {
         code = FixtureProfile.normalize(code)
+        let g = (group ?? "").trimmingCharacters(in: .whitespaces)
+        group = g.isEmpty ? nil : g
         channels = min(max(channels, 1), Device.maxChannels)
         address = min(max(address, 1), Dc192Image.channels - channels + 1)
         var seen = Set<Int>()
@@ -160,6 +173,41 @@ struct Device: Codable, Identifiable, Hashable {
         d.name = nextName(in: list, after: like?.name)
         d.address = freeAddress(in: list, channels: d.channels)
         return d
+    }
+
+    /// A device made of several parts, e.g. a multibar with 4 heads and a shared speed control: one device per part
+    /// plus one for the shared channels, all in one group, on consecutive addresses.
+    static func createGroup(in list: [Device], name: String, parts: Int, partType: Block, shared: Int, sharedFirst: Bool) -> [Device] {
+        let g = name.trimmingCharacters(in: .whitespaces).isEmpty ? "Multibar" : name.trimmingCharacters(in: .whitespaces)
+        let parts = min(max(parts, 1), 24), shared = min(max(shared, 0), maxChannels)
+        var ctl: Device? = nil
+        if shared > 0 {
+            let names = shared == 1 ? ["Speed"] : ["Modus", "Speed"]
+            var d = Device(name: "\(g) Steuerung", address: 1, channels: shared, code: String(repeating: "-", count: shared), group: g)
+            d.extras = names.prefix(shared).enumerated().map { ChannelExtra(ch: $0.offset, name: $0.element) }
+            ctl = d
+        }
+        var heads: [Device] = []
+        for i in 1...parts {
+            var d = Device(name: "\(g) Teil \(i)", address: 1, channels: 1, code: "", group: g)
+            d.applyPreset(partType)
+            heads.append(d)
+        }
+        var out: [Device] = []
+        if let c = ctl, sharedFirst { out.append(c) }
+        out += heads
+        if let c = ctl, !sharedFirst { out.append(c) }
+        let total = out.reduce(0) { $0 + $1.channels }
+        var a = freeAddress(in: list, channels: min(total, Dc192Image.channels))
+        for i in out.indices { out[i].address = a; a += out[i].channels; out[i].clamp() }
+        return out
+    }
+
+    /// Group names in use, sorted.
+    static func groups(_ list: [Device]) -> [String] {
+        var seen = Set<String>(), out: [String] = []
+        for g in list.compactMap(\.group) where seen.insert(g.lowercased()).inserted { out.append(g) }
+        return out.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     /// "PAR 3" → "PAR 4", "Nebelmaschine" → "Nebelmaschine 2"; never a name already in use.
@@ -248,6 +296,7 @@ struct DevicesView: View {
     @State private var importing = false
     @State private var imported: [Device] = []
     @State private var askImport = false
+    @State private var creatingGroup = false
 
     var body: some View {
         List {
@@ -284,6 +333,9 @@ struct DevicesView: View {
                 Button { add() } label: { Label("Gerät hinzufügen", systemImage: "plus") }
             }
             ToolbarItem(placement: .primaryAction) {
+                Button { creatingGroup = true } label: { Label("Mehrteiliges Gerät", systemImage: "square.grid.2x2") }
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("Importieren", systemImage: "square.and.arrow.down") { importing = true }
                     Button("Exportieren", systemImage: "square.and.arrow.up") { exporting = true }
@@ -297,6 +349,7 @@ struct DevicesView: View {
         .sheet(item: $editTarget) { t in
             DeviceEditor(draft: t.device, isNew: t.isNew).environmentObject(state)
         }
+        .sheet(isPresented: $creatingGroup) { GroupCreator().environmentObject(state) }
         .fileExporter(isPresented: $exporting, document: DeviceListDocument(devices: state.devices), contentType: .json,
                       defaultFilename: "dc192-geraete") { result in
             if case .success = result { state.message = "\(state.devices.count) Geräte exportiert. In der Windows-App unter „Geräte“ → „Importieren“ öffnen." }
@@ -341,7 +394,7 @@ struct DevicesView: View {
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(d.name)
-                Text("\(d.channelText) · \(d.typeName) · \(d.channels) \(d.channels == 1 ? "Kanal" : "Kanäle")")
+                Text((d.group.map { "\($0) · " } ?? "") + "\(d.channelText) · \(d.typeName) · \(d.channels) \(d.channels == 1 ? "Kanal" : "Kanäle")")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -406,6 +459,22 @@ struct DeviceEditor: View {
             Form {
                 Section("Name") {
                     TextField("z. B. Bühne links", text: $draft.name)
+                }
+                Section {
+                    HStack {
+                        TextField("keine", text: Binding(get: { draft.group ?? "" }, set: { draft.group = $0.isEmpty ? nil : $0 }))
+                        let groups = Device.groups(state.devices)
+                        if !groups.isEmpty {
+                            Menu {
+                                Button("Keine Gruppe") { draft.group = nil }
+                                ForEach(groups, id: \.self) { g in Button(g) { draft.group = g } }
+                            } label: { Image(systemName: "chevron.up.chevron.down") }
+                        }
+                    }
+                } header: {
+                    Text("Gruppe")
+                } footer: {
+                    Text("Geräte mit demselben Gruppennamen stehen in den Szenen zusammen in einer Karte, z. B. die Teile einer Multibar und ein Gerät „Steuerung“ mit dem gemeinsamen Speed-Regler.")
                 }
                 Section {
                     Menu {
@@ -596,11 +665,13 @@ extension Array {
 struct DeviceCard: View {
     @EnvironmentObject var state: AppState
     let device: Device
+    var inGroup = false
     let onEdit: () -> Void
     @State private var showChannels: Bool
 
-    init(device: Device, onEdit: @escaping () -> Void) {
+    init(device: Device, inGroup: Bool = false, onEdit: @escaping () -> Void) {
         self.device = device
+        self.inGroup = inGroup
         self.onEdit = onEdit
         _showChannels = State(initialValue: !FixtureProfile.hasColor(device.roles) && DeviceCard.controls(device).isEmpty)
     }
@@ -611,7 +682,7 @@ struct DeviceCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(device.name).font(.headline).lineLimit(1)
+                    Text(inGroup ? device.shortName : device.name).font(inGroup ? .subheadline.weight(.semibold) : .headline).lineLimit(1)
                     Text("\(device.channelText) · \(device.typeName)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -637,6 +708,7 @@ struct DeviceCard: View {
                     ChannelSlider(channel: ch, label: device.label(i, roles[i]), tint: .accentColor)
                 }
             }
+            if !segs.isEmpty || DeviceCard.controls(device).count < device.channels {
             DisclosureGroup(isExpanded: $showChannels) {
                 VStack(spacing: 6) {
                     ForEach(0..<device.channels, id: \.self) { i in
@@ -650,9 +722,10 @@ struct DeviceCard: View {
             } label: {
                 Text("Einzelne Kanäle (\(device.channels))").font(.subheadline)
             }
+            }
         }
-        .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 22))
+        .padding(inGroup ? 0 : 16)
+        .background(inGroup ? Color.clear : Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 22))
     }
 
     /// Channels shown directly on the card: dimmer, strobe, switches, selections and named controls.
@@ -679,6 +752,166 @@ struct DeviceCard: View {
                         state.applyColor(device, segment: seg, r: r, g: g, b: b)
                     }
                     .accessibilityLabel("Segment \(i + 1) Farbe")
+                }
+            }
+        }
+    }
+}
+
+/// One card for a group (e.g. a multibar): shared controls (speed, mode …) first, a colour button per part
+/// that is only a colour, then parts with more controls.
+struct GroupCard: View {
+    @EnvironmentObject var state: AppState
+    let name: String
+    let members: [Device]
+    let onEdit: (Device) -> Void
+    @State private var showChannels = false
+
+    static func isColorOnly(_ d: Device) -> Bool {
+        let r = d.roles
+        return !r.isEmpty && r.allSatisfy(\.isColor) && FixtureProfile.segments(r).count == 1
+    }
+
+    var body: some View {
+        let colored = members.filter { FixtureProfile.hasColor($0.roles) }
+        let compact = members.filter(GroupCard.isColorOnly)
+        let shared = members.filter { !FixtureProfile.hasColor($0.roles) }
+        let others = colored.filter { !GroupCard.isColorOnly($0) }
+        let scene = state.image.scene(state.sceneIndex)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.title3.weight(.semibold)).lineLimit(1)
+                    Text("DMX \(members.map(\.address).min() ?? 1)–\(members.map(\.lastAddress).max() ?? 1) · Gruppe mit \(members.count) Geräten")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Menu {
+                    Button("Ganze Gruppe voll an", systemImage: "sun.max") { state.setAll(members, on: true) }
+                    Button("Ganze Gruppe aus", systemImage: "moon") { state.setAll(members, on: false) }
+                } label: {
+                    Label("Mehr", systemImage: "ellipsis").labelStyle(.iconOnly).frame(width: 30, height: 30)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+            }
+            if colored.count > 1 {
+                ColorChooser(title: "Farbe für alle \(colored.count) Teile", current: color(colored[0], scene), wide: true) { r, g, b in
+                    state.applyColor(colored, r: r, g: g, b: b)
+                }
+            }
+            ForEach(shared) { d in
+                Divider()
+                DeviceCard(device: d, inGroup: true) { onEdit(d) }
+            }
+            if !compact.isEmpty {
+                if !shared.isEmpty { Divider() }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(compact) { d in
+                        ColorChooser(title: d.shortName, current: color(d, scene)) { r, g, b in
+                            state.applyColor([d], r: r, g: g, b: b)
+                        }
+                        .lineLimit(1)
+                        .contextMenu { Button("Gerät bearbeiten", systemImage: "pencil") { onEdit(d) } }
+                    }
+                }
+                DisclosureGroup(isExpanded: $showChannels) {
+                    VStack(spacing: 6) {
+                        ForEach(compact) { d in
+                            let roles = d.roles
+                            ForEach(0..<d.channels, id: \.self) { i in
+                                ChannelSlider(channel: d.base + i, label: "\(d.shortName) \(d.label(i, roles[i]))", detail: "DMX \(d.address + i)",
+                                              tint: roles[i].isColor && roles[i] != .white ? roles[i].color : .accentColor)
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+                } label: {
+                    Text("Einzelne Kanäle der Teile (\(compact.reduce(0) { $0 + $1.channels }))").font(.subheadline)
+                }
+            }
+            ForEach(others) { d in
+                Divider()
+                DeviceCard(device: d, inGroup: true) { onEdit(d) }
+            }
+        }
+        .padding(16)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 22))
+    }
+
+    private func color(_ d: Device, _ scene: [UInt8]) -> Color {
+        let roles = d.roles
+        let c = FixtureProfile.color(scene, base: d.base, roles: roles, segment: FixtureProfile.segments(roles).first ?? [])
+        return Color(red: c.r, green: c.g, blue: c.b)
+    }
+}
+
+/// Assistant for a device made of several parts (multibar): parts as single devices plus shared channels, in one group.
+struct GroupCreator: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = "Multibar"
+    @State private var parts = 4
+    @State private var typeName = "RGB"
+    @State private var shared = 1
+    @State private var sharedFirst = true
+
+    private var preview: [Device] {
+        let t = FixtureProfile.presets.first { $0.name == typeName } ?? FixtureProfile.presets[2]
+        return Device.createGroup(in: state.devices, name: name, parts: parts, partType: t, shared: shared, sharedFirst: sharedFirst)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Name der Gruppe", text: $name)
+                } header: { Text("Name") } footer: {
+                    Text("Für Geräte mit einem DMX-Anschluss, aber mehreren Teilen, z. B. eine Multibar mit 4 Scheinwerfern und einem gemeinsamen Speed-Regler. Jedes Teil wird ein eigenes Gerät, die gemeinsamen Kanäle kommen in ein Gerät „Steuerung“. In den Szenen stehen alle zusammen in einer Karte.")
+                }
+                Section {
+                    Stepper(value: $parts, in: 1...24) { LabeledContent("Anzahl Teile", value: "\(parts)") }
+                    Picker("Typ je Teil", selection: $typeName) {
+                        ForEach(FixtureProfile.presets.filter { !$0.code.isEmpty }, id: \.name) { Text($0.name).tag($0.name) }
+                    }
+                    Stepper(value: $shared, in: 0...16) { LabeledContent("Gemeinsame Kanäle", value: "\(shared)") }
+                    Picker("Gemeinsame Kanäle liegen", selection: $sharedFirst) {
+                        Text("vor den Teilen").tag(true)
+                        Text("hinter den Teilen").tag(false)
+                    }
+                } footer: {
+                    let l = preview
+                    Text("Legt \(l.count) Geräte mit zusammen \(l.reduce(0) { $0 + $1.channels }) Kanälen an, ab DMX \(l.first?.address ?? 1): "
+                         + l.map { "\($0.shortName) (\($0.channelText))" }.joined(separator: ", ")
+                         + ". Danach kannst du jedes Gerät einzeln anpassen, z. B. die Kanäle der Steuerung benennen.")
+                }
+            }
+            .keyboardDoneButton()
+            .navigationTitle("Mehrteiliges Gerät")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Abbrechen", systemImage: "xmark", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Anlegen", systemImage: "checkmark") {
+                        let l = preview
+                        var list = state.devices + l
+                        list.sort { $0.address < $1.address }
+                        state.devices = list
+                        let over = l.contains { d in state.devices.contains(where: d.overlaps) }
+                        state.message = "Gruppe „\(l[0].group ?? name)“ mit \(l.count) Geräten angelegt." + (over ? " Achtung: Sie überschneidet sich mit anderen Geräten, bitte Startadressen prüfen." : "")
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .onAppear {
+                let used = Device.groups(state.devices).map { $0.lowercased() }
+                if used.contains("multibar") {
+                    var n = 2
+                    while used.contains("multibar \(n)") { n += 1 }
+                    name = "Multibar \(n)"
                 }
             }
         }

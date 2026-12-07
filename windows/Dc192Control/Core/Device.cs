@@ -26,6 +26,9 @@ public sealed class Device
     /// <summary>Names, switch values and selection entries for single channels (0-based channel index).</summary>
     [JsonPropertyName("extras")] public List<ChannelExtra> Extras { get; set; } = new();
 
+    /// <summary>Devices with the same group (e.g. the heads of a multibar and its shared speed control) share one card in the scenes.</summary>
+    [JsonPropertyName("group"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Group { get; set; }
+
     [JsonIgnore] public int Base => Address - 1;
     [JsonIgnore] public int LastAddress => Address + Channels - 1;
     [JsonIgnore] public ChannelRole[] Roles => FixtureProfile.Parse(Code, Channels);
@@ -57,9 +60,22 @@ public sealed class Device
 
     public bool HasName(int ch) => !string.IsNullOrWhiteSpace(Extra(ch)?.Name);
 
+    /// <summary>Name inside its group card: "Multibar Teil 2" in group "Multibar" → "Teil 2".</summary>
+    public string ShortName
+    {
+        get
+        {
+            var g = Group?.Trim();
+            if (string.IsNullOrEmpty(g) || !Name.StartsWith(g + " ", StringComparison.OrdinalIgnoreCase)) return Name;
+            var rest = Name[(g.Length + 1)..].Trim(' ', '-', '–');
+            return rest.Length == 0 ? Name : rest;
+        }
+    }
+
     public void Clamp()
     {
         Code = FixtureProfile.Normalize(Code);
+        Group = string.IsNullOrWhiteSpace(Group) ? null : Group.Trim();
         Channels = Math.Clamp(Channels, 1, MaxChannels);
         Address = Math.Clamp(Address, 1, Dc192Image.Channels - Channels + 1);
         Extras ??= new();
@@ -140,6 +156,43 @@ public sealed class Device
         d.Address = FreeAddress(list, d.Channels);
         return d;
     }
+
+    /// <summary>
+    /// A device made of several parts, e.g. a multibar with 4 heads and a shared speed control: one device per head
+    /// plus one for the shared channels, all in one group, on consecutive addresses.
+    /// </summary>
+    public static List<Device> CreateGroup(IReadOnlyCollection<Device> list, string group, int parts, Block partType, int shared, bool sharedFirst)
+    {
+        group = string.IsNullOrWhiteSpace(group) ? "Multibar" : group.Trim();
+        parts = Math.Clamp(parts, 1, 24);
+        shared = Math.Clamp(shared, 0, MaxChannels);
+        var outp = new List<Device>();
+        Device? ctl = null;
+        if (shared > 0)
+        {
+            string[] names = shared == 1 ? new[] { "Speed" } : new[] { "Modus", "Speed" };
+            ctl = new Device { Name = $"{group} Steuerung", Group = group, Channels = shared, Code = new string('-', shared) };
+            for (int i = 0; i < Math.Min(names.Length, shared); i++) ctl.Extras.Add(new ChannelExtra { Ch = i, Name = names[i] });
+        }
+        var heads = new List<Device>();
+        for (int i = 1; i <= parts; i++)
+        {
+            var d = new Device { Name = $"{group} Teil {i}", Group = group };
+            d.ApplyPreset(partType);
+            heads.Add(d);
+        }
+        if (ctl != null && sharedFirst) outp.Add(ctl);
+        outp.AddRange(heads);
+        if (ctl != null && !sharedFirst) outp.Add(ctl);
+        int total = outp.Sum(d => d.Channels);
+        int a = FreeAddress(list, Math.Min(total, Dc192Image.Channels));
+        foreach (var d in outp) { d.Address = a; a += d.Channels; d.Clamp(); }
+        return outp;
+    }
+
+    /// <summary>Group names in use, sorted.</summary>
+    public static List<string> Groups(IEnumerable<Device> list)
+        => list.Select(d => d.Group).Where(g => !string.IsNullOrWhiteSpace(g)).Select(g => g!).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(g => g).ToList();
 
     /// <summary>"PAR 3" → "PAR 4", "Nebelmaschine" → "Nebelmaschine 2"; never a name already in use.</summary>
     public static string NextName(IReadOnlyCollection<Device> list, string? previous)

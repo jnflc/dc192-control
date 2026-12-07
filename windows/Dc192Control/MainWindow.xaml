@@ -139,6 +139,10 @@
                         <TextBlock Text="Geräte" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
                         <CommandBar Grid.Column="1" HorizontalAlignment="Right" DefaultLabelPosition="Right" Background="Transparent">
                             <AppBarButton Icon="Add" Label="Gerät hinzufügen" Click="DevAdd_Click" />
+                            <AppBarButton Label="Mehrteiliges Gerät" Click="DevAddGroup_Click"
+                                          ToolTipService.ToolTip="Z. B. eine Multibar: mehrere Teile als einzelne Geräte plus gemeinsame Kanäle wie Speed, zusammen in einer Gruppe">
+                                <AppBarButton.Icon><FontIcon Glyph="&#xE8A9;" /></AppBarButton.Icon>
+                            </AppBarButton>
                             <AppBarButton x:Name="DevDeleteButton" Icon="Delete" Label="Löschen" Click="DevDelete_Click" />
                             <AppBarSeparator />
                             <AppBarButton Icon="OpenFile" Label="Importieren" Click="DevImport_Click" />
@@ -171,6 +175,12 @@
                                        Text="Noch keine Geräte. Mit „Gerät hinzufügen“ legst du einen Scheinwerfer mit Namen, DMX-Startadresse und Kanalbelegung an. Eine Geräteliste vom iPad übernimmst du mit „Importieren“." />
                             <StackPanel x:Name="DeviceEditor" Spacing="14" MaxWidth="640" HorizontalAlignment="Left" Padding="0,0,16,0">
                                 <TextBox x:Name="DevName" Header="Name" PlaceholderText="z. B. Bühne links" TextChanged="DevName_TextChanged" />
+                                <StackPanel Spacing="4">
+                                    <AutoSuggestBox x:Name="DevGroup" Header="Gruppe" PlaceholderText="keine" MaxWidth="400" HorizontalAlignment="Left" MinWidth="280"
+                                                    TextChanged="DevGroup_TextChanged" GotFocus="DevGroup_GotFocus" />
+                                    <TextBlock TextWrapping="Wrap" FontSize="12" Opacity="0.7"
+                                               Text="Geräte mit demselben Gruppennamen stehen in den Szenen zusammen in einer Karte, z. B. die Teile einer Multibar und ein Gerät „Steuerung“ mit dem gemeinsamen Speed-Regler." />
+                                </StackPanel>
                                 <ComboBox x:Name="DevType" Header="Typ" MinWidth="280" SelectionChanged="DevType_SelectionChanged" />
                                 <StackPanel Orientation="Horizontal" Spacing="12">
                                     <NumberBox x:Name="DevChannels" Header="Kanäle" Minimum="1" Maximum="32" Width="150"

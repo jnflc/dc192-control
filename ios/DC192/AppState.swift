@@ -51,6 +51,25 @@ final class AppState: ObservableObject {
         image.setScene(sceneIndex, s)
     }
 
+    func setAll(_ devs: [Device], on: Bool) {
+        var s = image.scene(sceneIndex)
+        for d in devs { d.setAll(&s, on: on) }
+        image.setScene(sceneIndex, s)
+    }
+
+    /// Scene cards: single devices, and one entry per group (in address order of its first member).
+    var sceneUnits: [(id: String, name: String?, devices: [Device])] {
+        var out: [(id: String, name: String?, devices: [Device])] = []
+        var done = Set<String>()
+        for d in devices.sorted(by: { $0.address < $1.address }) {
+            guard let g = d.group else { out.append((d.id.uuidString, nil, [d])); continue }
+            guard done.insert(g.lowercased()).inserted else { continue }
+            let m = devices.filter { $0.group?.lowercased() == g.lowercased() }.sorted { $0.address < $1.address }
+            out.append(m.count == 1 ? (d.id.uuidString, nil, m) : ("group:" + g.lowercased(), g, m))
+        }
+        return out
+    }
+
     func setAll(_ d: Device, on: Bool) {
         var s = image.scene(sceneIndex)
         d.setAll(&s, on: on)

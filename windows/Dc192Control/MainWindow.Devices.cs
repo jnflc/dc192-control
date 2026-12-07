@@ -86,7 +86,14 @@ public sealed partial class MainWindow
         _cards.Clear();
         foreach (var col in DeviceColumns.Children.OfType<StackPanel>()) col.Children.Clear();
         _cardElements.Clear();
-        foreach (var d in _devices.OrderBy(d => d.Address)) _cardElements.Add(BuildDeviceCard(d));
+        var groupsDone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in _devices.OrderBy(d => d.Address))
+        {
+            if (d.Group == null) { _cardElements.Add(BuildDeviceCard(d)); continue; }
+            if (!groupsDone.Add(d.Group)) continue;
+            var members = _devices.Where(x => string.Equals(x.Group, d.Group, StringComparison.OrdinalIgnoreCase)).OrderBy(x => x.Address).ToList();
+            _cardElements.Add(members.Count == 1 ? BuildDeviceCard(d) : BuildGroupCard(d.Group, members));
+        }
         DeviceEmpty.Visibility = _devices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         AllColorButton.Visibility = _devices.Count(d => FixtureProfile.HasColor(d.Roles)) > 1 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -180,7 +187,142 @@ public sealed partial class MainWindow
         for (int i = 0; i < _cardElements.Count; i++) panels[i % cols].Children.Add(_cardElements[i]);
     }
 
-    private FrameworkElement BuildDeviceCard(Device d)
+    private Border CardBorder(UIElement child) => new()
+    {
+        Child = child, Background = CardBrush, BorderBrush = StrokeBrush, BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(8), Padding = new Thickness(16, 12, 16, 12)
+    };
+
+    private FrameworkElement BuildDeviceCard(Device d) => CardBorder(BuildDeviceContent(d, false));
+
+    /// <summary>
+    /// One card for a group (e.g. a multibar): name, actions for all members, then each member (heads, shared speed control …)
+    /// with its own controls.
+    /// </summary>
+    private FrameworkElement BuildGroupCard(string group, List<Device> members)
+    {
+        var panel = new StackPanel { Spacing = 12 };
+        var head = new Grid { ColumnSpacing = 8 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var titles = new StackPanel { Spacing = 2 };
+        titles.Children.Add(new TextBlock { Text = group, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], FontSize = 18, TextTrimming = TextTrimming.CharacterEllipsis });
+        int first = members.Min(m => m.Address), last = members.Max(m => m.LastAddress);
+        titles.Children.Add(new TextBlock { Text = $"DMX {first}–{last} · Gruppe mit {members.Count} Geräten", FontSize = 12, Opacity = 0.6, TextTrimming = TextTrimming.CharacterEllipsis });
+        head.Children.Add(titles);
+        var menu = new MenuFlyout();
+        var full = new MenuFlyoutItem { Text = "Ganze Gruppe voll an", Icon = new FontIcon { Glyph = "" } };
+        full.Click += (_, _) => SetDevices(members, true);
+        var off = new MenuFlyoutItem { Text = "Ganze Gruppe aus", Icon = new FontIcon { Glyph = "" } };
+        off.Click += (_, _) => SetDevices(members, false);
+        menu.Items.Add(full);
+        menu.Items.Add(off);
+        var more = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Padding = new Thickness(8), Flyout = menu, VerticalAlignment = VerticalAlignment.Top };
+        ToolTipService.SetToolTip(more, "Mehr");
+        Grid.SetColumn(more, 1);
+        head.Children.Add(more);
+        panel.Children.Add(head);
+
+        var colored = members.Where(m => FixtureProfile.HasColor(m.Roles)).ToList();
+        if (colored.Count > 1)
+        {
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            content.Children.Add(new FontIcon { Glyph = "", FontSize = 16 });
+            content.Children.Add(new TextBlock { Text = $"Farbe für alle {colored.Count} Teile", VerticalAlignment = VerticalAlignment.Center });
+            panel.Children.Add(new Button
+            {
+                Content = content, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(10, 6, 10, 6),
+                Flyout = MakeColorFlyout(() => DeviceColor(colored[0], FixtureProfile.Segments(colored[0].Roles)[0]), col =>
+                {
+                    var v = _img.GetScene(SceneIdx);
+                    foreach (var m in colored) FixtureProfile.ApplyColor(v, m.Base, m.Roles, col.R, col.G, col.B);
+                    _img.SetScene(SceneIdx, v);
+                    LoadScene();
+                })
+            });
+        }
+
+        // parts that are only one colour (e.g. RGB heads): a row of colour buttons instead of a section each
+        var compact = members.Where(IsColorOnly).ToList();
+        void addSection(Device m) => panel.Children.Add(new Border
+        {
+            Child = BuildDeviceContent(m, true), BorderBrush = StrokeBrush, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 10, 0, 0)
+        });
+        // shared controls (speed, mode …) first
+        foreach (var m in members.Where(m => !FixtureProfile.HasColor(m.Roles))) addSection(m);
+        if (compact.Count > 0)
+        {
+            var wrap = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 104, ItemHeight = 44 };
+            var inner = new StackPanel { Spacing = 2 };
+            foreach (var m in compact)
+            {
+                var segs = FixtureProfile.Segments(m.Roles);
+                var sw = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), BorderBrush = StrokeBrush };
+                var c = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                c.Children.Add(sw);
+                c.Children.Add(new TextBlock { Text = m.ShortName, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 56 });
+                var b = new Button
+                {
+                    Content = c, Width = 98, Height = 38, Padding = new Thickness(8, 4, 8, 4), HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Flyout = MakeColorFlyout(() => DeviceColor(m, segs[0]), col => ApplyDeviceColor(m, segs, col))
+                };
+                var bm = new MenuFlyout();
+                var be = new MenuFlyoutItem { Text = "Gerät bearbeiten", Icon = new SymbolIcon(Symbol.Edit) };
+                be.Click += (_, _) => EditDevice(m);
+                bm.Items.Add(be);
+                b.ContextFlyout = bm;
+                ToolTipService.SetToolTip(b, $"{m.Name} ({m.ChannelText} · {m.TypeName})");
+                wrap.Children.Add(b);
+                _cards.Add((m, sw, new()));
+            }
+            var cblock = new StackPanel { Spacing = 12 };
+            cblock.Children.Add(wrap);
+            var exp = new Expander
+            {
+                Header = $"Einzelne Kanäle der Teile ({compact.Sum(m => m.Channels)})", HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = inner
+            };
+            exp.Expanding += (_, _) =>
+            {
+                if (inner.Children.Count > 0) return;
+                var v = _img.GetScene(SceneIdx);
+                foreach (var m in compact)
+                {
+                    var roles = m.Roles;
+                    for (int i = 0; i < m.Channels; i++)
+                        if (m.Base + i < v.Length)
+                            inner.Children.Add(ChannelRow(m.Base + i, $"{m.ShortName} {m.Label(i, roles[i])}", $"DMX {m.Address + i}",
+                                FixtureProfile.IsColorRole(roles[i]) ? RoleBrush(roles[i]) : null, v, 130));
+                }
+            };
+            cblock.Children.Add(exp);
+            panel.Children.Add(members.Any(m => !FixtureProfile.HasColor(m.Roles))
+                ? new Border { Child = cblock, BorderBrush = StrokeBrush, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 10, 0, 0) }
+                : cblock);
+        }
+
+        // parts with more than a colour (dimmer, strobe, several segments …), each with its own controls
+        foreach (var m in members.Where(m => FixtureProfile.HasColor(m.Roles) && !compact.Contains(m))) addSection(m);
+        return CardBorder(panel);
+    }
+
+    /// <summary>Only colour channels forming one colour (RGB, RGBW …): shown as a colour button in a group card.</summary>
+    private static bool IsColorOnly(Device d)
+    {
+        var roles = d.Roles;
+        return roles.Length > 0 && roles.All(FixtureProfile.IsColorRole) && FixtureProfile.Segments(roles).Length == 1;
+    }
+
+    private void SetDevices(IEnumerable<Device> list, bool on)
+    {
+        var v = _img.GetScene(SceneIdx);
+        foreach (var d in list) d.SetAll(v, on);
+        _img.SetScene(SceneIdx, v);
+        LoadScene();
+    }
+
+    private StackPanel BuildDeviceContent(Device d, bool inGroup)
     {
         var roles = d.Roles;
         var segs = FixtureProfile.Segments(roles);
@@ -192,7 +334,7 @@ public sealed partial class MainWindow
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var titles = new StackPanel { Spacing = 2 };
-        titles.Children.Add(new TextBlock { Text = d.Name, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
+        titles.Children.Add(new TextBlock { Text = inGroup ? d.ShortName : d.Name, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
         titles.Children.Add(new TextBlock { Text = $"{d.ChannelText} · {d.TypeName}", FontSize = 12, Opacity = 0.6, TextTrimming = TextTrimming.CharacterEllipsis });
         head.Children.Add(titles);
         var menu = new MenuFlyout();
@@ -252,6 +394,7 @@ public sealed partial class MainWindow
 
         // brightness, strobe, switches, selections and named controls, in channel order
         bool primary = segs.Length > 0;
+        int rows = 0;
         for (int i = 0; i < roles.Length; i++)
         {
             int ch = d.Base + i;
@@ -267,6 +410,12 @@ public sealed partial class MainWindow
             if (row == null) continue;
             panel.Children.Add(row);
             primary = true;
+            rows++;
+        }
+        if (segs.Length == 0 && rows == d.Channels)
+        {
+            _cards.Add((d, null, new()));
+            return panel; // every channel already has its own control
         }
 
         // single channels, folded away unless there is nothing else to control
@@ -290,11 +439,7 @@ public sealed partial class MainWindow
         panel.Children.Add(exp);
 
         _cards.Add((d, swatch, segList));
-        return new Border
-        {
-            Child = panel, Background = CardBrush, BorderBrush = StrokeBrush, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8), Padding = new Thickness(16, 12, 16, 12)
-        };
+        return panel;
     }
 
     /// <summary>Label, horizontal 0–255 slider and value for one DMX channel (0-based).</summary>
@@ -510,6 +655,7 @@ public sealed partial class MainWindow
         if (select != null && !_devices.Contains(select)) select = null;
         select ??= _devices.FirstOrDefault();
         DeviceList.SelectedIndex = select == null ? -1 : _devices.IndexOf(select);
+        if (DeviceList.SelectedItem != null) DeviceList.ScrollIntoView(DeviceList.SelectedItem);
         _devUpdating = false;
         ShowDeviceEditor(select);
         UpdateChannelMap();
@@ -524,7 +670,7 @@ public sealed partial class MainWindow
         g.Children.Add(new Border { Width = 12, Height = 12, CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(DeviceTint(index)), VerticalAlignment = VerticalAlignment.Center });
         var t = new StackPanel();
         t.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(d.Name) ? "(ohne Namen)" : d.Name, TextTrimming = TextTrimming.CharacterEllipsis });
-        t.Children.Add(new TextBlock { Text = $"{d.ChannelText} · {d.TypeName} · {d.Channels} {(d.Channels == 1 ? "Kanal" : "Kanäle")}", FontSize = 12, Opacity = 0.6, TextTrimming = TextTrimming.CharacterEllipsis });
+        t.Children.Add(new TextBlock { Text = (d.Group != null ? d.Group + " · " : "") + $"{d.ChannelText} · {d.TypeName} · {d.Channels} {(d.Channels == 1 ? "Kanal" : "Kanäle")}", FontSize = 12, Opacity = 0.6, TextTrimming = TextTrimming.CharacterEllipsis });
         Grid.SetColumn(t, 1);
         g.Children.Add(t);
         var o = _devices.FirstOrDefault(d.Overlaps);
@@ -583,6 +729,7 @@ public sealed partial class MainWindow
         if (d == null) return;
         _devUpdating = true;
         DevName.Text = d.Name;
+        DevGroup.Text = d.Group ?? "";
         DevType.SelectedItem = TypeItem(d);
         DevChannels.Value = d.Channels;
         DevAddress.Maximum = Dc192Image.Channels - d.Channels + 1;
@@ -778,6 +925,83 @@ public sealed partial class MainWindow
         if (_devUpdating || _editDev == null) return;
         _editDev.Name = DevName.Text.Trim();
         DeviceChanged(_editDev);
+    }
+
+    private void DevGroup_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
+        {
+            var t = sender.Text.Trim();
+            sender.ItemsSource = Device.Groups(_devices).Where(g => t.Length == 0 || g.Contains(t, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+        if (_devUpdating || _editDev == null || args.Reason == AutoSuggestionBoxTextChangeReason.ProgrammaticChange && sender.Text == (_editDev.Group ?? "")) return;
+        _editDev.Group = sender.Text;
+        DeviceChanged(_editDev);
+    }
+
+    private void DevGroup_GotFocus(object sender, RoutedEventArgs e)
+    {
+        var groups = Device.Groups(_devices);
+        DevGroup.ItemsSource = groups;
+        if (groups.Count > 0 && DevGroup.Text.Length == 0) DevGroup.IsSuggestionListOpen = true;
+    }
+
+    /// <summary>Assistant for a device made of several parts (multibar): parts as single devices plus shared channels, in one group.</summary>
+    private async void DevAddGroup_Click(object sender, RoutedEventArgs e)
+    {
+        var name = new TextBox { Header = "Name der Gruppe", Text = "Multibar" };
+        var used = Device.Groups(_devices);
+        if (used.Any(g => g.Equals("Multibar", StringComparison.OrdinalIgnoreCase)))
+        {
+            int n = 2;
+            while (used.Any(g => g.Equals($"Multibar {n}", StringComparison.OrdinalIgnoreCase))) n++;
+            name.Text = $"Multibar {n}";
+        }
+        var parts = new NumberBox { Header = "Anzahl Teile (Köpfe, Segmente)", Value = 4, Minimum = 1, Maximum = 24, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
+        var type = new ComboBox { Header = "Typ je Teil", MinWidth = 280 };
+        foreach (var p in FixtureProfile.Presets.Where(p => p.Code.Length > 0)) type.Items.Add(p.Name);
+        type.SelectedItem = "RGB";
+        var shared = new NumberBox { Header = "Gemeinsame Kanäle (Speed, Modus …)", Value = 1, Minimum = 0, Maximum = 16, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
+        var pos = new RadioButtons { Header = "Gemeinsame Kanäle liegen", SelectedIndex = 0 };
+        pos.Items.Add("vor den Teilen (zuerst)");
+        pos.Items.Add("hinter den Teilen");
+        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8, FontSize = 12 };
+        List<Device> preview() => Device.CreateGroup(_devices, name.Text, double.IsNaN(parts.Value) ? 1 : (int)parts.Value,
+            FixtureProfile.Presets.First(p => p.Name == (type.SelectedItem as string ?? "RGB")), double.IsNaN(shared.Value) ? 0 : (int)shared.Value, pos.SelectedIndex == 0);
+        void update()
+        {
+            var l = preview();
+            int ch = l.Sum(d => d.Channels);
+            summary.Text = $"Legt {l.Count} Geräte mit zusammen {ch} Kanälen an, ab DMX {l[0].Address}: " + string.Join(", ", l.Select(d => $"{d.ShortName} ({d.ChannelText})")) +
+                ". Danach kannst du jedes Gerät einzeln anpassen, z. B. die Kanäle der Steuerung benennen oder die Startadresse ändern.";
+        }
+        name.TextChanged += (_, _) => update();
+        parts.ValueChanged += (_, _) => update();
+        shared.ValueChanged += (_, _) => update();
+        type.SelectionChanged += (_, _) => update();
+        pos.SelectionChanged += (_, _) => update();
+        update();
+        var body = new StackPanel { Spacing = 12, MinWidth = 380 };
+        body.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Für Geräte mit einem DMX-Anschluss, aber mehreren Teilen, z. B. eine Multibar mit 4 Scheinwerfern und einem gemeinsamen Speed-Regler. Jedes Teil wird ein eigenes Gerät mit eigener Farbe, die gemeinsamen Kanäle kommen in ein Gerät „Steuerung“. In den Szenen stehen alle zusammen in einer Karte." });
+        body.Children.Add(name);
+        body.Children.Add(parts);
+        body.Children.Add(type);
+        body.Children.Add(shared);
+        body.Children.Add(pos);
+        body.Children.Add(summary);
+        var dlg = new ContentDialog
+        {
+            Title = "Mehrteiliges Gerät anlegen", Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+            PrimaryButtonText = "Anlegen", CloseButtonText = "Abbrechen", DefaultButton = ContentDialogButton.Primary, XamlRoot = Content.XamlRoot
+        };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+        var list = preview();
+        _devices.AddRange(list);
+        SaveDevices();
+        RefreshDeviceList(list.FirstOrDefault(d => d.Name.EndsWith("Steuerung")) ?? list[0]);
+        var over = list.Where(d => _devices.Any(d.Overlaps)).ToList();
+        ShowInfo($"Gruppe „{list[0].Group}“ mit {list.Count} Geräten angelegt (DMX {list.Min(d => d.Address)}–{list.Max(d => d.LastAddress)})." +
+            (over.Count > 0 ? " Achtung: Sie überschneidet sich mit anderen Geräten, bitte Startadressen prüfen." : ""), over.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
     }
 
     private void DevType_SelectionChanged(object sender, SelectionChangedEventArgs e)
