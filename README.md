@@ -9,7 +9,7 @@ Szenen-Editor und Fernsteuerung für das DMX-Pult **Botex DC-192**. Es gibt eine
 ```
 
 - **Szenen lesen, bearbeiten und zurückschreiben:** alle 30 Bänke × 8 Szenen × 192 Kanäle, über die vordere Buchse des Pults. Die ist in Wahrheit RS-485 und kein USB, siehe [docs/PROTOCOL.md](docs/PROTOCOL.md).
-- **Farbwahl:** pro Gerät einen Lampentyp wählen (RGB, RGBW, Dimmer + RGB + Strobe … oder eigene Belegung wie `DRGBS`), dann Farbe per Schnellwahl oder Farbrad setzen. Geräte mit mehreren Zellen (z. B. `RGBWRGBWRGBWRGBW`) bekommen einen Farbwähler pro Segment. Es gibt auch eine Farbe für alle Geräte auf einmal. Die Lampentypen speichert nur die App.
+- **Geräte:** Scheinwerfer mit Namen, DMX-Startadresse, Kanalzahl und Kanalbelegung anlegen (Helligkeit, RGB, Weiß, Amber, UV, Strobe …). In den Szenen stellt man dann pro Gerät Farbe (Schnellwahl oder Farbrad, bei LED-Leisten pro Segment), Helligkeit und Strobe ein; die einzelnen DMX-Kanäle sind eingeklappt erreichbar. Die Geräteliste speichert nur die App; sie lässt sich als JSON zwischen Windows und iPad austauschen.
 - **Chase-Editor:** Steps aus Bank und Szene zusammenstellen, ganze Bänke einfügen, umsortieren, löschen. Format siehe [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Live-Steuerung per MIDI:** Bank, Szene, Chase, Audio, Auto, Blackout. Dazu ein MIDI-Monitor für die USB-MIDI-Buchse hinten.
 - **Bridge-Einstellungen aus den Apps:** Bluetooth und WLAN einzeln an/aus, Namen, Heimnetz, eigenes Netz, Hostname, Sendepause, Baudrate, MIDI-Pin. Siehe [docs/HARDWARE.md](docs/HARDWARE.md).
@@ -89,6 +89,7 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | Farbwahl inkl. Segmente | Windows geprüft (Anzeige, Farbrad, Segmentleisten); iOS nur gebaut |
 | Diagnose, WLAN-Fehlergrund, Netzsuche (Firmware 3.2) | Firmware baut; Windows gegen nachgebaute Bridge geprüft (Status, Protokoll, Netzsuche, verständliche Fehlermeldungen); iOS nur gebaut; am echten C3 noch nicht getestet (muss neu geflasht werden) |
 | iPad: Tastatur ausblenden, kleine Fenster | nur gebaut (Tippen außerhalb eines Textfelds blendet die Tastatur aus; die Ansichten brechen in schmalen Fenstern um) |
-| iPad: Geräte (v1.7) | nur gebaut, mit Xcode 27.2 / iOS-27-SDK. Geräte mit Name, DMX-Startadresse (1–192), 1–32 Kanälen und Kanalbelegung; Szenen-Seite mit Farbwählern und Reglern pro Gerät, einzelne Kanäle eingeklappt, freie Kanäle separat. Alte Lampentypen pro FIXTURE-Block werden beim ersten Start in Geräte übernommen. Mindestversion jetzt iPadOS 26. Windows-App hat noch die alten 12 festen Blöcke |
+| iPad: Geräte (v1.7) | nur gebaut, mit Xcode 27.2 / iOS-27-SDK. Geräte mit Name, DMX-Startadresse (1–192), 1–32 Kanälen und Kanalbelegung; Szenen-Seite mit Farbwählern und Reglern pro Gerät, einzelne Kanäle eingeklappt, freie Kanäle separat. Alte Lampentypen pro FIXTURE-Block werden beim ersten Start in Geräte übernommen. Mindestversion jetzt iPadOS 26 |
+| Windows: Geräte (v1.8) | geprüft: Übernahme der alten Lampentypen, Gerät anlegen/umbenennen/Typ/Adresse, Überschneidungswarnung, Belegungsübersicht, Gerätekarten (Farbe, Helligkeit, Strobe, Einzelkanäle synchron), schmales Fenster. Export/Import der Geräteliste (gleiches JSON wie iPad) nur gebaut, nicht über die Dateiauswahl getestet |
 
 Falls das Schreiben einmal abbricht, mit größerer Pause senden: `python tools/dc192_link.py COM6 write datei.bin` verwendet 50 ms, der serielle Befehl `SEND 200` 200 ms.

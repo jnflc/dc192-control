@@ -20,7 +20,7 @@
         </Grid>
 
         <NavigationView x:Name="Nav" Grid.Row="1" IsBackButtonVisible="Collapsed" IsSettingsVisible="False"
-                        PaneDisplayMode="Left" OpenPaneLength="220" SelectionChanged="Nav_SelectionChanged">
+                        PaneDisplayMode="Auto" ExpandedModeThresholdWidth="1000" OpenPaneLength="220" SelectionChanged="Nav_SelectionChanged">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Szenen" Tag="scenes" IsSelected="True">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9E9;" /></NavigationViewItem.Icon>
@@ -54,9 +54,13 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <Grid>
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
                         <TextBlock Text="Szenen" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
-                        <CommandBar HorizontalAlignment="Right" DefaultLabelPosition="Right" Background="Transparent">
+                        <CommandBar Grid.Column="1" HorizontalAlignment="Right" DefaultLabelPosition="Right" Background="Transparent">
                             <AppBarButton Icon="OpenFile" Label="Öffnen" Click="Open_Click" />
                             <AppBarButton Icon="Save" Label="Speichern" Click="Save_Click" />
                             <AppBarSeparator />
@@ -69,18 +73,23 @@
                         </CommandBar>
                     </Grid>
 
-                    <Grid Grid.Row="2" ColumnSpacing="16">
+                    <Grid x:Name="SceneHeader" Grid.Row="2" ColumnSpacing="16" RowSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <ComboBox x:Name="BankBox" Header="Bank" Width="120" SelectionChanged="BankBox_SelectionChanged" />
-                        <StackPanel Grid.Column="1" VerticalAlignment="Bottom">
+                        <StackPanel x:Name="ScenePicker" Grid.Column="1" VerticalAlignment="Bottom">
                             <TextBlock Text="Szene" Margin="0,0,0,8" />
                             <StackPanel x:Name="SceneButtons" Orientation="Horizontal" Spacing="6" />
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
+                        <StackPanel x:Name="SceneActions" Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
                             <Button x:Name="AllColorButton" Content="Farbe für alle Geräte" Visibility="Collapsed" />
                             <Button Content="Kopieren" Click="Copy_Click" />
                             <Button x:Name="PasteButton" Content="Einfügen" Click="Paste_Click" IsEnabled="False" />
@@ -118,13 +127,17 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="380" />
+                        <ColumnDefinition x:Name="DeviceListColumn" Width="380" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <Grid Grid.ColumnSpan="2">
+                    <Grid Grid.ColumnSpan="2" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
                         <TextBlock Text="Geräte" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
-                        <CommandBar HorizontalAlignment="Right" DefaultLabelPosition="Right" Background="Transparent">
+                        <CommandBar Grid.Column="1" HorizontalAlignment="Right" DefaultLabelPosition="Right" Background="Transparent">
                             <AppBarButton Icon="Add" Label="Gerät hinzufügen" Click="DevAdd_Click" />
                             <AppBarButton x:Name="DevDeleteButton" Icon="Delete" Label="Löschen" Click="DevDelete_Click" />
                             <AppBarSeparator />
@@ -141,7 +154,7 @@
                         <ListView x:Name="DeviceList" SelectionMode="Single" SelectionChanged="DeviceList_SelectionChanged"
                                   BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="8"
                                   Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-                        <Border Grid.Row="1" Padding="12" CornerRadius="8" BorderThickness="1"
+                        <Border x:Name="ChannelMapCard" Grid.Row="1" Padding="12" CornerRadius="8" BorderThickness="1"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
                             <StackPanel Spacing="8">
                                 <TextBlock Text="Belegung DMX 1–192" Style="{StaticResource BodyStrongTextBlockStyle}" />

@@ -10,18 +10,22 @@ Die vordere „USB PORT“-Buchse des Botex DC-192 ist kein USB, sondern eine RS
 
 SZENEN BEARBEITEN
 • Arbeitsablauf: „Vom Pult lesen“ → Szenen bearbeiten → „An Pult senden“.
-• 30 Bänke × 8 Szenen. Jede Szene enthält 192 Kanalwerte (12 Geräte × 16 Kanäle, DMX 1–192).
+• 30 Bänke × 8 Szenen. Jede Szene enthält 192 Kanalwerte (DMX 1–192; am Pult 12 FIXTURE-Tasten × 16 Kanäle).
 • Ein Punkt hinter der Szenennummer („3·“) bedeutet: die Szene ist im Pult leer. Sobald du einen Regler bewegst, wird sie angelegt.
 • Die App speichert den aktuellen Stand automatisch. Jedes gelesene Abbild wird zusätzlich unter Dokumente\DC-192 Sicherungen abgelegt.
 • „Speichern“ / „Öffnen“ arbeiten mit .bin-Dateien (genau 65 536 Byte, Rohformat des Pults).
 
-FARBEN
-• Das Pult kennt nur Kanalwerte. Welche Kanäle einer Lampe Rot, Grün, Blau usw. sind, legst du pro Gerät in der App fest: oben in der Gerätekarte den Lampentyp wählen (z. B. „Dimmer + RGB + Strobe“) oder die Belegung als Buchstabenfolge eintragen.
-  Buchstaben ab Kanal 1: R G B W (Weiß) A (Amber) U (UV) D (Dimmer) S (Strobe), „-“ = sonstiger Kanal. Beispiel „DRGBS“ = Kanal 1 Dimmer, 2–4 RGB, 5 Strobe.
-• Danach erscheint „Farbe“: Schnellwahl oder Farbrad. Die App setzt die passenden Kanäle; ein Weißkanal übernimmt den Weißanteil, ein Dimmer auf 0 wird auf voll gestellt.
-• Mehrere Zellen in einem Gerät (z. B. LED-Leiste „RGBWRGBWRGBWRGBW“): Wiederholt sich eine Farbe in der Belegung, beginnt ein neues Segment. Jedes Segment bekommt über seinen Reglern einen eigenen Farbwähler; „Alle N Segmente“ färbt das ganze Gerät.
+GERÄTE
+• Das Pult kennt nur 192 Kanalwerte pro Szene. Welche Kanäle zu welchem Scheinwerfer gehören, legst du auf der Seite „Geräte“ fest: Name, Startadresse (wie am Gerät eingestellt), Anzahl Kanäle und was jeder Kanal bedeutet (Helligkeit, Rot, Grün, Blau, Weiß, Amber, UV, Strobe oder Allgemein). Ein Typ wie „Dimmer + RGB + Strobe“ füllt die Belegung vor.
+• Überschneiden sich zwei Geräte, erscheint ein Warnzeichen. Die Übersicht „Belegung“ zeigt alle 192 Kanäle, eine Zeile pro FIXTURE-Taste am Pult.
+• „Exportieren“ speichert die Geräteliste als .json-Datei; die iPad-App liest sie mit „Importieren“ (und umgekehrt).
+• Die Geräte werden nur in der App gespeichert, nicht im Pult. Die Lampentypen älterer Versionen werden beim ersten Start automatisch zu Geräten.
+
+SZENEN: FARBE UND HELLIGKEIT
+• Jedes Gerät hat eine Karte: „Farbe“ (Schnellwahl oder Farbrad) und Regler für Helligkeit und Strobe. Ein Weißkanal übernimmt den Weißanteil, ein Dimmer auf 0 wird auf voll gestellt.
+• Wiederholt sich eine Farbe in der Belegung (z. B. LED-Leiste „RGBWRGBW…“), beginnt ein neues Segment. Jedes Segment hat ein eigenes Farbfeld; „Farbe für alle N Segmente“ färbt das ganze Gerät.
+• „Einzelne Kanäle“ klappt alle Kanäle des Geräts als Regler auf. Kanäle, die zu keinem Gerät gehören, stehen unten unter „Kanäle ohne Gerät“.
 • „Farbe für alle Geräte“ färbt alle Geräte mit Farbkanälen in der aktuellen Szene gleich.
-• Die Lampentypen werden nur in der App gespeichert (nicht im Pult).
 
 CHASES
 • Ein Chase ist eine Liste von Verweisen auf Szenen (bis 240 Steps). Ändert man eine Szene, ändern sich alle Steps, die auf sie zeigen.

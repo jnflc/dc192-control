@@ -69,6 +69,7 @@ public sealed partial class MainWindow
                 LoadScene();
             });
         DeviceScroller.SizeChanged += (_, _) => LayoutCards();
+        ScenesPage.SizeChanged += (_, e) => LayoutSceneHeader(e.NewSize.Width);
         _scenesBuilt = true;
         RebuildDeviceCards();
     }
@@ -110,6 +111,20 @@ public sealed partial class MainWindow
     {
         var v = _img.GetScene(SceneIdx);
         foreach (var ch in FreeChannels()) FreePanel.Children.Add(ChannelRow(ch, $"DMX {ch + 1}", null, null, v));
+    }
+
+    /// <summary>Bank, scene buttons and actions in one row when wide, wrapped onto two or three rows when narrow.</summary>
+    private void LayoutSceneHeader(double width)
+    {
+        double inner = width - 48;
+        int mode = inner >= 1140 ? 0 : inner >= 620 ? 1 : 2;
+        Grid.SetRow(ScenePicker, mode == 2 ? 1 : 0);
+        Grid.SetColumn(ScenePicker, mode == 2 ? 0 : 1);
+        Grid.SetColumnSpan(ScenePicker, mode == 2 ? 3 : 1);
+        Grid.SetRow(SceneActions, mode == 0 ? 0 : mode == 1 ? 1 : 2);
+        Grid.SetColumn(SceneActions, mode == 0 ? 2 : 0);
+        Grid.SetColumnSpan(SceneActions, mode == 0 ? 1 : 3);
+        SceneActions.HorizontalAlignment = mode == 0 ? HorizontalAlignment.Right : HorizontalAlignment.Left;
     }
 
     /// <summary>Distributes the cards over as many columns as fit (at least 360 px each).</summary>
@@ -247,12 +262,7 @@ public sealed partial class MainWindow
         if (detail != null) lab.Children.Add(new TextBlock { Text = detail, FontSize = 11, Opacity = 0.6 });
         g.Children.Add(lab);
         var sl = new Slider { Minimum = 0, Maximum = 255, StepFrequency = 1, Tag = ch, Value = scene[ch], VerticalAlignment = VerticalAlignment.Center, IsThumbToolTipEnabled = true };
-        if (tint != null)
-        {
-            sl.Resources["SliderTrackValueFill"] = tint;
-            sl.Resources["SliderTrackValueFillPointerOver"] = tint;
-            sl.Resources["SliderTrackValueFillPressed"] = tint;
-        }
+        if (tint != null) sl.Foreground = tint; // the slider template fills the value part with Foreground
         ToolTipService.SetToolTip(sl, $"{label} (DMX {ch + 1})");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sl, label);
         sl.ValueChanged += Slider_ValueChanged;
@@ -368,6 +378,12 @@ public sealed partial class MainWindow
             }
         }
         ChannelMapGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+        DevicesPage.SizeChanged += (_, e) =>
+        {
+            bool narrow = e.NewSize.Width < 900;
+            DeviceListColumn.Width = new GridLength(narrow ? 250 : 380);
+            ChannelMapCard.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        };
         for (int col = 0; col < 16; col++) ChannelMapGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         RefreshDeviceList(_devices.FirstOrDefault());
     }
