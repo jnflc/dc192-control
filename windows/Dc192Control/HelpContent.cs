@@ -16,13 +16,17 @@ SZENEN BEARBEITEN
 • „Speichern“ / „Öffnen“ arbeiten mit .bin-Dateien (genau 65 536 Byte, Rohformat des Pults).
 
 GERÄTE
-• Das Pult kennt nur 192 Kanalwerte pro Szene. Welche Kanäle zu welchem Scheinwerfer gehören, legst du auf der Seite „Geräte“ fest: Name, Startadresse (wie am Gerät eingestellt), Anzahl Kanäle und was jeder Kanal bedeutet (Helligkeit, Rot, Grün, Blau, Weiß, Amber, UV, Strobe oder Allgemein). Ein Typ wie „Dimmer + RGB + Strobe“ füllt die Belegung vor.
+• Das Pult kennt nur 192 Kanalwerte pro Szene. Welche Kanäle zu welchem Gerät gehören, legst du auf der Seite „Geräte“ fest: Name, Startadresse (wie am Gerät eingestellt), Anzahl Kanäle und was jeder Kanal bedeutet. Ein Typ wie „Dimmer + RGB + Strobe“ oder „Nebelmaschine“ füllt die Belegung vor. Ein neues Gerät übernimmt die Belegung des zuletzt gewählten Geräts.
+• Kanalarten: Farben (Rot, Grün, Blau, Weiß, Amber, UV), Helligkeit, Strobe, „Regler“ (0–255), „Schalter (an/aus)“ mit je einem DMX-Wert für An und Aus (z. B. Nebel: An = 255, Aus = 0) und „Auswahl (feste Werte)“ mit benannten Werten aus dem Handbuch (z. B. Programm: Aus = 0, Sound = 100, Auto = 200).
+• Jeder Kanal kann einen eigenen Namen bekommen (z. B. „Pan“, „Lüfter“). Benannte Regler, Schalter und Auswahlen stehen direkt auf der Gerätekarte.
+• Kombinierte Geräte, z. B. eine Nebelmaschine mit Licht: „Baustein anhängen“ fügt hinten Kanäle an (RGB, Dimmer, Strobe, Nebel, Schalter, Regler, Auswahl, Pan + Tilt). Das ×-Symbol entfernt einen Kanal; die folgenden rücken nach.
 • Überschneiden sich zwei Geräte, erscheint ein Warnzeichen. Die Übersicht „Belegung“ zeigt alle 192 Kanäle, eine Zeile pro FIXTURE-Taste am Pult.
 • „Exportieren“ speichert die Geräteliste als .json-Datei; die iPad-App liest sie mit „Importieren“ (und umgekehrt).
 • Die Geräte werden nur in der App gespeichert, nicht im Pult. Die Lampentypen älterer Versionen werden beim ersten Start automatisch zu Geräten.
 
 SZENEN: FARBE UND HELLIGKEIT
-• Jedes Gerät hat eine Karte: „Farbe“ (Schnellwahl oder Farbrad) und Regler für Helligkeit und Strobe. Ein Weißkanal übernimmt den Weißanteil, ein Dimmer auf 0 wird auf voll gestellt.
+• Jedes Gerät hat eine Karte: „Farbe“ (Schnellwahl oder Farbrad), Regler für Helligkeit und Strobe, Schalter, Auswahlen und benannte Regler. Ein Weißkanal übernimmt den Weißanteil, ein Dimmer auf 0 wird auf voll gestellt.
+• Menü „…“ der Karte: „Licht voll an“ stellt Farb-, Helligkeits- und unbenannte Kanäle auf 255 (Strobe, Schalter und Auswahl bleiben). „Alles aus“ setzt alles auf 0 und Schalter auf ihren Aus-Wert.
 • Wiederholt sich eine Farbe in der Belegung (z. B. LED-Leiste „RGBWRGBW…“), beginnt ein neues Segment. Jedes Segment hat ein eigenes Farbfeld; „Farbe für alle N Segmente“ färbt das ganze Gerät.
 • „Einzelne Kanäle“ klappt alle Kanäle des Geräts als Regler auf. Kanäle, die zu keinem Gerät gehören, stehen unten unter „Kanäle ohne Gerät“.
 • „Farbe für alle Geräte“ färbt alle Geräte mit Farbkanälen in der aktuellen Szene gleich.

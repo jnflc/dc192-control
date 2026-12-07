@@ -826,7 +826,9 @@ struct HelpView: View {
                 }
             }
             Section("Geräte") {
-                Text("Unter „Geräte“ legst du jeden Scheinwerfer mit Namen, DMX-Startadresse und Kanalbelegung an (z. B. Helligkeit, Rot, Grün, Blau, Strobe). Die Szenen-Seite zeigt dann pro Gerät Farbwähler und Regler. Einzelne Kanäle sind bei jedem Gerät unter „Einzelne Kanäle“ erreichbar.")
+                Text("Unter „Geräte“ legst du jedes Gerät mit Namen, DMX-Startadresse und Kanalbelegung an (z. B. Helligkeit, Rot, Grün, Blau, Strobe). Die Szenen-Seite zeigt dann pro Gerät Farbwähler und Regler. Einzelne Kanäle sind bei jedem Gerät unter „Einzelne Kanäle“ erreichbar.")
+                Text("Außer Farben gibt es „Regler“ (0–255) mit eigenem Namen wie „Pan“, „Schalter (an/aus)“ mit je einem DMX-Wert für An und Aus (z. B. Nebel) und „Auswahl (feste Werte)“ mit benannten Werten aus dem Handbuch. Sie stehen direkt auf der Gerätekarte.")
+                Text("Kombinierte Geräte wie eine Nebelmaschine mit Licht setzt du mit „Baustein anhängen“ zusammen; nach links wischen entfernt einen Kanal. Ein neues Gerät übernimmt die Belegung des zuletzt bearbeiteten.")
             }
             Section("Szenen") {
                 Text("30 Bänke × 8 Szenen mit je 192 DMX-Kanälen. „3·“ heißt: Szene im Pult leer. Die App speichert automatisch; jede gelesene Sicherung liegt in der Dateien-App unter „DC-192“.")
