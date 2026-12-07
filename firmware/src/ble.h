@@ -7,6 +7,7 @@
 // Service  "DC192 Bridge"  0d1c0001-8b8e-4f6a-9c2b-3f1d2c192000
 //   RX  0d1c0002-...  write / write without response: command text, lines end with '\n'
 //   TX  0d1c0003-...  notify: reply lines ('\n'-terminated), split into MTU-sized chunks
+// Advertising: BLE-MIDI service UUID + manufacturer data FF FF 'D' 'C'; scan response: full name.
 // BLE-MIDI 03b80e5a-ede8-4b33-a751-6ce34ec4c700, characteristic 7772e5db-3868-4112-a1a9-f2669d106bf3
 
 typedef void (*BleMidiFn)(const uint8_t* b, size_t n);

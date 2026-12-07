@@ -86,16 +86,17 @@ void bleBegin(const String& name, BleMidiFn midi) {
   mc->setCallbacks(new MidiCb());
   ms->start();
 
-  // Advertising data: flags + command service; scan response: MIDI service + name (31-byte limits).
+  // 31-byte limits: advertising data = flags + BLE-MIDI service (so MIDI apps find us) + manufacturer
+  // data FFFF "DC" (so our apps find us); scan response = the full name (up to 29 characters).
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   NimBLEAdvertisementData ad;
   ad.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
-  ad.addServiceUUID(NimBLEUUID(SVC_UUID));
+  ad.addServiceUUID(NimBLEUUID(MIDI_SVC_UUID));
+  const uint8_t mfg[] = {0xFF, 0xFF, 'D', 'C'};
+  ad.setManufacturerData(mfg, sizeof(mfg));
   adv->setAdvertisementData(ad);
   NimBLEAdvertisementData sr;
-  sr.addServiceUUID(NimBLEUUID(MIDI_SVC_UUID));
-  if (name.length() <= 11) sr.setName(name.c_str());
-  else sr.setShortName(name.substring(0, 11).c_str());
+  sr.setName(name.substring(0, 29).c_str());
   adv->setScanResponseData(sr);
   adv->start();
 }

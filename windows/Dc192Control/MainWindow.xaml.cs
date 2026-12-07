@@ -102,6 +102,7 @@ public sealed partial class MainWindow : Window
         RefreshChases();
         _ = MidiRefreshAsync();
         _ = AutoConnectAsync();
+        StartWatchdog();
         Closed += (_, _) => { SaveWorkingCopy(); _bridge?.Dispose(); _midi.Dispose(); };
     }
 
@@ -556,6 +557,14 @@ public sealed partial class MainWindow : Window
         Func<IProgress<(string text, double frac)>, CancellationToken, Task> work)
     {
         using var cts = new CancellationTokenSource();
+        _busy++;
+        try { return await RunWithProgressCoreAsync(title, instructions, work, cts); }
+        finally { _busy--; }
+    }
+
+    private async Task<bool> RunWithProgressCoreAsync(string title, string instructions,
+        Func<IProgress<(string text, double frac)>, CancellationToken, Task> work, CancellationTokenSource cts)
+    {
         var status = new TextBlock { Text = "…", Opacity = 0.8 };
         var bar = new ProgressBar { Minimum = 0, Maximum = 1, Value = 0 };
         var body = new StackPanel { Spacing = 12, MinWidth = 420 };
@@ -811,6 +820,75 @@ public sealed partial class MainWindow : Window
     // ===================== connection =====================
     private const int ModeUsb = 0, ModeWifi = 1, ModeBle = 2;
     private JsonElement? _cfg;
+    /// <summary>True once a connection worked and the user has not pressed "Trennen": keep it alive.</summary>
+    private bool _wantConnected;
+    private int _busy, _healthFails, _reconnectTries;
+    private bool _watchRunning;
+    private DispatcherQueueTimer? _watch;
+
+    private void StartWatchdog()
+    {
+        _watch = DispatcherQueue.CreateTimer();
+        _watch.Interval = TimeSpan.FromSeconds(4);
+        _watch.Tick += async (_, _) => await WatchdogTickAsync();
+        _watch.Start();
+    }
+
+    /// <summary>Checks the link every few seconds and reconnects to the last bridge if it was lost.</summary>
+    private async Task WatchdogTickAsync()
+    {
+        if (_watchRunning || _busy > 0 || !_wantConnected) return;
+        _watchRunning = true;
+        try
+        {
+            if (_bridge is IBridge b)
+            {
+                try
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(b is BleBridge ? 8 : 5));
+                    var st = await b.GetStatusAsync(cts.Token);
+                    _healthFails = 0;
+                    if (_bridge == b) ConnStatus.Text = StatusLine(b, st);
+                }
+                catch when (_bridge == b)
+                {
+                    if (++_healthFails >= 2) LoseConnection();
+                }
+                catch { }
+            }
+            else if (UiMatchesLastConnection())
+            {
+                _reconnectTries++;
+                if (await TryConnectAsync(true))
+                {
+                    ShowInfo("Verbindung zur Bridge wiederhergestellt.", InfoBarSeverity.Success);
+                    _reconnectTries = 0;
+                }
+                else ConnStatus.Text = $"Verbindung verloren – verbinde automatisch neu (Versuch {_reconnectTries}) …\n{ConnStatus.Text}";
+            }
+        }
+        finally { _watchRunning = false; }
+    }
+
+    private void LoseConnection()
+    {
+        _bridge?.Dispose();
+        _bridge = null;
+        _cfg = null;
+        _healthFails = 0;
+        _reconnectTries = 0;
+        CfgPanel.Visibility = Visibility.Collapsed;
+        ConnStatus.Text = "Verbindung verloren – verbinde automatisch neu …";
+        UpdateSceneButtons();
+    }
+
+    /// <summary>Auto-reconnect only to exactly what worked last time (never to some other COM port).</summary>
+    private bool UiMatchesLastConnection() => ConnMode.SelectedIndex == _settings.Mode && _settings.Mode switch
+    {
+        ModeUsb => !string.IsNullOrEmpty(_settings.Port) && PortBox.SelectedItem as string == _settings.Port,
+        ModeBle => _settings.BleAddress != 0 && BleBox.SelectedItem is BleDeviceInfo d && d.Address == _settings.BleAddress,
+        _ => HostBox.Text.Trim() == _settings.Host,
+    };
 
     private void ConnMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -868,7 +946,8 @@ public sealed partial class MainWindow : Window
         // Only auto-connect to what worked last time, never to some other COM port or device.
         if (_settings.Mode == ModeUsb && (string.IsNullOrEmpty(_settings.Port) || PortBox.SelectedItem as string != _settings.Port)) return;
         if (_settings.Mode == ModeBle && _settings.BleAddress == 0) return;
-        await TryConnectAsync(true);
+        _wantConnected = true;
+        if (!await TryConnectAsync(true)) ConnStatus.Text = "Bridge nicht erreichbar – verbinde automatisch, sobald sie da ist …";
     }
 
     private static string StatusLine(IBridge b, BridgeStatus st)
@@ -915,10 +994,7 @@ public sealed partial class MainWindow : Window
                     bb.Disconnected += () => DispatcherQueue.TryEnqueue(() =>
                     {
                         if (_bridge != bb) return;
-                        _bridge.Dispose();
-                        _bridge = null;
-                        ConnStatus.Text = "Bluetooth-Verbindung verloren.";
-                        UpdateSceneButtons();
+                        LoseConnection();
                     });
                     b = bb;
                     _settings.BleAddress = dev.Address;
@@ -931,8 +1007,11 @@ public sealed partial class MainWindow : Window
             }
             var st = await b.GetStatusAsync();
             _bridge = b;
+            if (b is BleBridge && st.BleName != "") _settings.BleName = st.BleName;
             _settings.Mode = ConnMode.SelectedIndex;
             _settings.Save();
+            _wantConnected = true;
+            _healthFails = 0;
             ConnStatus.Text = StatusLine(b, st);
             UpdateSceneButtons();
             return true;
@@ -951,6 +1030,7 @@ public sealed partial class MainWindow : Window
 
     private void Disconnect_Click(object sender, RoutedEventArgs e)
     {
+        _wantConnected = false;
         _bridge?.Dispose();
         _bridge = null;
         _cfg = null;
@@ -1051,6 +1131,13 @@ public sealed partial class MainWindow : Window
     }
 
     private async Task RestartBridgeAsync()
+    {
+        _busy++;
+        try { await RestartBridgeCoreAsync(); }
+        finally { _busy--; }
+    }
+
+    private async Task RestartBridgeCoreAsync()
     {
         try { await _bridge!.RestartAsync(); }
         catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error, "Neustart"); return; }

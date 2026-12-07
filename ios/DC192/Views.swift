@@ -31,6 +31,7 @@ enum AppSection: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @EnvironmentObject var state: AppState
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selection: AppSection? = .scenes
 
     var body: some View {
@@ -55,6 +56,10 @@ struct ContentView: View {
             Button("OK", role: .cancel) { state.message = nil }
         } message: { Text(state.message ?? "") }
         .task { await state.autoConnect() }
+        .onChange(of: scenePhase) { phase in
+            // Coming back from the background: the Bluetooth link is usually gone.
+            if phase == .active { if state.mode == .ble { state.startReconnect() } else { Task { await state.refreshStatus() } } }
+        }
     }
 }
 
@@ -530,7 +535,7 @@ struct ConnectionView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                    Button("Verbindung prüfen") { Task { await state.refreshStatus() } }
+                    Button("Verbindung prüfen") { state.userDisconnected = false; Task { await state.refreshStatus() } }
                 } header: { Text("WLAN") } footer: {
                     Text("Im Heimnetz heißt die Bridge dc192.local. Ohne Heimnetz öffnet sie das Netz „DC192-Bridge“ (Passwort dc192bridge) – dann Adresse 192.168.4.1 verwenden.")
                 }
@@ -580,7 +585,7 @@ private struct BleSection: View {
         Section {
             if ble.connected {
                 LabeledContent("Verbunden mit", value: ble.connectedName)
-                Button("Trennen", role: .destructive) { ble.disconnect(); state.status = nil }
+                Button("Trennen", role: .destructive) { state.disconnectBle() }
             }
             Button(ble.scanning ? "Suche läuft …" : "Nach Bridges suchen") { ble.startScan() }
                 .disabled(ble.scanning)
@@ -601,6 +606,9 @@ private struct BleSection: View {
                     }
                 }
                 .disabled(connecting != nil)
+            }
+            if state.reconnecting && !ble.connected {
+                HStack { ProgressView(); Text("Verbinde automatisch neu …").foregroundStyle(.secondary) }
             }
             if let p = ble.problem { Text(p).foregroundStyle(.red) }
         } header: { Text("Bluetooth") } footer: {

@@ -113,12 +113,14 @@ Ereignisse: `# EV rx n idx`, `# EV rxend n komplett`, `# EV tx pos gesamt`, `# E
 
 | | UUID | |
 |---|---|---|
-| Dienst „DC192 Bridge“ | `0d1c0001-8b8e-4f6a-9c2b-3f1d2c192000` | in der Werbung enthalten |
+| Dienst „DC192 Bridge“ | `0d1c0001-8b8e-4f6a-9c2b-3f1d2c192000` | Befehlskanal (Firmware 3.0 hatte ihn in der Werbung) |
 | RX | `0d1c0002-8b8e-4f6a-9c2b-3f1d2c192000` | Write / Write without response: Befehlstext, Zeilen mit `\n` |
 | TX | `0d1c0003-8b8e-4f6a-9c2b-3f1d2c192000` | Notify: Antwortzeilen, in MTU-große Stücke geteilt |
 | BLE-MIDI | `03b80e5a-ede8-4b33-a751-6ce34ec4c700` / `7772e5db-3868-4112-a1a9-f2669d106bf3` | Standard-BLE-MIDI |
 
-Die Bridge bietet eine MTU bis 517 Byte an. Keine Kopplung nötig.
+Werbung (31-Byte-Grenze): Werbepaket = BLE-MIDI-Dienst + Herstellerdaten `FF FF 44 43` („DC“, daran erkennen die Apps die Bridge); Scan-Antwort = voller Name (bis 29 Zeichen). Firmware 3.0 hatte stattdessen den Befehlsdienst und nur 11 Zeichen Name.
+
+Die Bridge bietet eine MTU bis 517 Byte an. Keine Kopplung nötig. Beide Apps verbinden sich automatisch neu, wenn die Verbindung abreißt (außer nach „Trennen“).
 
 ## HTTP-API (Port 80, `dc192.local`)
 

@@ -82,6 +82,8 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | Pult lesen/schreiben mit Firmware v2 | **am Pult bestätigt** (Rückmeldung 2026-12-06) |
 | Firmware v3 (ESP32-C3) | baut für C3 und S3; auf den C3 geflasht, startet (USB-Pins werden freigegeben). Bluetooth/WLAN am C3 noch nicht getestet – der Entwicklungs-PC hat weder Bluetooth noch WLAN |
 | Windows: Bluetooth-Verbindung | gebaut; Suche meldet fehlendes Bluetooth sauber; Verbindung mit echter Bridge noch nicht getestet |
+| Automatisch neu verbinden | Windows gegen nachgebaute Bridge geprüft (Verlust nach ca. 8 s erkannt, Neuversuch alle 4 s, nach „Trennen“ kein Neuversuch); iOS nur gebaut |
+| Bluetooth-Name | Firmware 3.1 wirbt den vollen Namen (3.0 kürzte auf 11 Zeichen); iPad-Suche hat die Bridge mit 3.0 gefunden (Rückmeldung 2026-12-07) |
 | Windows: Bridge-Einstellungen | gegen eine nachgebaute Bridge (HTTP) geprüft: laden, ändern, speichern, Neustart, automatisch wiederverbinden |
 | iOS: Bluetooth + Bridge-Einstellungen | nur gebaut |
 | Farbwahl inkl. Segmente | Windows geprüft (Anzeige, Farbrad, Segmentleisten); iOS nur gebaut |

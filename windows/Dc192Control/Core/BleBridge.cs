@@ -47,6 +47,19 @@ public sealed class BleBridge : LineBridge
         _dev.ConnectionStatusChanged += (d, _) => { if (d.ConnectionStatus == BluetoothConnectionStatus.Disconnected && !_disposed) Disconnected?.Invoke(); };
     }
 
+    /// <summary>Firmware 3.1+: manufacturer data FFFF "DC"; 3.0: command service UUID in the advertisement.</summary>
+    private static bool IsBridge(BluetoothLEAdvertisement ad)
+    {
+        if (ad.ServiceUuids.Contains(ServiceUuid)) return true;
+        foreach (var m in ad.ManufacturerData)
+        {
+            if (m.CompanyId != 0xFFFF || m.Data.Length != 2) continue;
+            var d = m.Data.ToArray();
+            if (d[0] == (byte)'D' && d[1] == (byte)'C') return true;
+        }
+        return false;
+    }
+
     /// <summary>Scans for bridges (devices advertising the command service).</summary>
     public static async Task<List<BleDeviceInfo>> ScanAsync(TimeSpan duration, CancellationToken ct = default)
     {
@@ -58,7 +71,7 @@ public sealed class BleBridge : LineBridge
             lock (found)
             {
                 if (!string.IsNullOrEmpty(a.Advertisement.LocalName)) names[a.BluetoothAddress] = a.Advertisement.LocalName;
-                bool ours = a.Advertisement.ServiceUuids.Contains(ServiceUuid) || found.ContainsKey(a.BluetoothAddress);
+                bool ours = IsBridge(a.Advertisement) || found.ContainsKey(a.BluetoothAddress);
                 if (!ours) return;
                 names.TryGetValue(a.BluetoothAddress, out var n);
                 found[a.BluetoothAddress] = new BleDeviceInfo(a.BluetoothAddress, n ?? "DC192-Bridge", a.RawSignalStrengthInDBm);

@@ -14,7 +14,7 @@
 #include "ble.h"
 #include "link.h"
 
-static const char* FW_VERSION = "3.0.0";
+static const char* FW_VERSION = "3.1.0";
 
 #if HAS_SERIAL_CONSOLE
 static HardwareSerial& MIDI_UART = Serial2;

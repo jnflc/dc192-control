@@ -7,6 +7,9 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
     static let serviceUUID = CBUUID(string: "0D1C0001-8B8E-4F6A-9C2B-3F1D2C192000")
     static let rxUUID = CBUUID(string: "0D1C0002-8B8E-4F6A-9C2B-3F1D2C192000")
     static let txUUID = CBUUID(string: "0D1C0003-8B8E-4F6A-9C2B-3F1D2C192000")
+    static let midiUUID = CBUUID(string: "03B80E5A-EDE8-4B33-A751-6CE34EC4C700")
+    /// Firmware 3.1+ advertises manufacturer data FF FF 'D' 'C' (plus BLE-MIDI); 3.0 advertised the command service.
+    static let marker = Data([0xFF, 0xFF, 0x44, 0x43])
 
     struct Found: Identifiable, Equatable {
         let id: UUID
@@ -34,6 +37,10 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
     private var nextId = 0
     private var collector: ((String) -> Void)?
     private let gate = Gate()
+    private var bridgeIds = Set<UUID>()
+    private var userClosing = false
+    /// Called on the main thread when the link drops without the user asking for it.
+    var onUnexpectedDisconnect: (() -> Void)?
 
     // MARK: central
 
@@ -89,7 +96,7 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
 
     private func startScanOnQueue() {
         guard let cm = central, cm.state == .poweredOn else { return }
-        cm.scanForPeripherals(withServices: [Self.serviceUUID], options: nil)
+        cm.scanForPeripherals(withServices: [Self.serviceUUID, Self.midiUUID], options: nil)
         onMain { self.scanning = true; self.problem = nil }
     }
 
@@ -102,6 +109,10 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
     }
 
     func centralManager(_ cm: CBCentralManager, didDiscover p: CBPeripheral, advertisementData: [String: Any], rssi: NSNumber) {
+        let uuids = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
+        let mfg = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+        if uuids.contains(Self.serviceUUID) || mfg == Self.marker { bridgeIds.insert(p.identifier) }
+        guard bridgeIds.contains(p.identifier) else { return }  // some other BLE-MIDI device
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? p.name ?? "DC192-Bridge"
         let f = Found(id: p.identifier, name: name, rssi: rssi.intValue)
         onMain {
@@ -117,6 +128,7 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             q.async {
                 guard let cm = self.central else { c.resume(throwing: BridgeError.ble("Bluetooth ist nicht bereit.")); return }
+                self.userClosing = false
                 if let old = self.peripheral { cm.cancelPeripheralConnection(old) }
                 self.dropConnection(nil)
                 guard let p = cm.retrievePeripherals(withIdentifiers: [id]).first else {
@@ -137,12 +149,17 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
                 }
             }
         }
-        let name = (try? await status().ble_name) ?? nil
-        onMain { self.connected = true; self.connectedName = name ?? "DC192-Bridge" }
+        let name = ((try? await status().ble_name) ?? nil) ?? "DC192-Bridge"
+        onMain {
+            self.connected = true
+            self.connectedName = name
+            if let i = self.found.firstIndex(where: { $0.id == id }) { self.found[i].name = name }
+        }
     }
 
     func disconnect() {
         q.async {
+            self.userClosing = true
             if let p = self.peripheral { self.central?.cancelPeripheralConnection(p) }
             self.dropConnection(BridgeError.ble("Getrennt."))
         }
@@ -183,9 +200,13 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
 
     func centralManager(_ cm: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         guard p === peripheral else { return }
+        let wasUp = connectCont == nil && rx != nil
         finishConnect(BridgeError.ble("Bridge hat die Verbindung getrennt."))
         peripheral = nil
         dropConnection(BridgeError.ble("Bluetooth-Verbindung zur Bridge verloren."))
+        let expected = userClosing
+        userClosing = false
+        if wasUp && !expected { onMain { self.onUnexpectedDisconnect?() } }
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {

@@ -12,6 +12,11 @@ final class AppState: ObservableObject {
     /// Last Bluetooth bridge (CoreBluetooth peripheral identifier).
     @Published var bleDevice: String? { didSet { UserDefaults.standard.set(bleDevice, forKey: "bleDevice") } }
     let ble = BleBridge()
+    /// The user pressed "Trennen": no automatic reconnect until they connect again.
+    @Published var userDisconnected = false
+    @Published var reconnecting = false
+    private var reconnectTask: Task<Void, Never>?
+    private var watchTask: Task<Void, Never>?
     @Published var image: Dc192Image { didSet { scheduleSave() } }
     @Published var bank = 0
     @Published var scene = 0
@@ -90,8 +95,59 @@ final class AppState: ObservableObject {
         catch { status = nil; statusError = error.localizedDescription }
     }
 
+    /// Reconnects automatically: after a Bluetooth drop, and by polling the WLAN bridge every few seconds.
+    func startWatchdog() {
+        ble.onUnexpectedDisconnect = { [weak self] in
+            guard let self else { return }
+            self.status = nil
+            self.statusError = "Verbindung verloren – verbinde automatisch neu …"
+            self.startReconnect()
+        }
+        guard watchTask == nil else { return }
+        watchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self else { return }
+                if self.userDisconnected || self.transferRunning { continue }
+                if self.mode == .wifi {
+                    await self.refreshStatus()
+                } else if !self.ble.connected && self.bleDevice != nil {
+                    self.startReconnect()
+                }
+            }
+        }
+    }
+
+    /// Retries the last Bluetooth bridge until it answers, the user disconnects or switches to WLAN.
+    func startReconnect() {
+        guard reconnectTask == nil, mode == .ble, !userDisconnected,
+              let s = bleDevice, let id = UUID(uuidString: s) else { return }
+        reconnecting = true
+        reconnectTask = Task { [weak self] in
+            var tries = 0
+            while let self, !Task.isCancelled, self.mode == .ble, !self.userDisconnected, !self.ble.connected {
+                tries += 1
+                await self.connectBle(id, manual: false)
+                if self.ble.connected { break }
+                self.statusError = "Verbindung verloren – verbinde automatisch neu (Versuch \(tries)) …"
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+            self?.reconnecting = false
+            self?.reconnectTask = nil
+        }
+    }
+
+    func disconnectBle() {
+        userDisconnected = true
+        reconnectTask?.cancel()
+        ble.disconnect()
+        status = nil
+        statusError = "Getrennt."
+    }
+
     /// At start: reconnect to the last Bluetooth bridge, or check the WLAN address.
     func autoConnect() async {
+        startWatchdog()
         if mode == .ble, let s = bleDevice, let id = UUID(uuidString: s) {
             await connectBle(id)
         } else {
@@ -99,7 +155,8 @@ final class AppState: ObservableObject {
         }
     }
 
-    func connectBle(_ id: UUID) async {
+    func connectBle(_ id: UUID, manual: Bool = true) async {
+        if manual { userDisconnected = false }
         do {
             statusError = nil
             try await ble.connect(id)
