@@ -252,7 +252,9 @@ struct DeviceFile: Codable {
     var devices: [Device]
 
     static func decode(_ data: Data) throws -> [Device] {
-        let list = (try? JSONDecoder().decode(DeviceFile.self, from: data).devices) ?? (try JSONDecoder().decode([Device].self, from: data))
+        let list: [Device]
+        if let f = try? JSONDecoder().decode(DeviceFile.self, from: data) { list = f.devices }
+        else { list = try JSONDecoder().decode([Device].self, from: data) }
         guard !list.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         return list.map { d in
             var d = d

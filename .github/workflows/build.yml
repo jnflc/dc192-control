@@ -35,8 +35,10 @@ jobs:
           set -o pipefail
           xcodebuild -project DC192.xcodeproj -scheme DC192 -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tee xcodebuild.log | grep -E "error:|warning: .*deprecated|BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/DC192.app
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > xcodebuild.log 2>&1             || { grep -E "error:|BUILD" xcodebuild.log | sort -u; exit 1; }
+          grep -E "warning: .*deprecated|BUILD" xcodebuild.log | sort -u || true
+          # an .app without its executable installs nowhere ("missing its bundle executable")
+          test -x build/Build/Products/Release-iphoneos/DC192.app/DC192
       - name: Package .ipa
         working-directory: ios
         run: |
