@@ -86,11 +86,11 @@ Bestätigt am Pult durch Vergleich mehrerer Abbilder (2026-12-15/16).
 | `0x0104` | MIDI-Kanal, ab 0 gezählt (`00` = Kanal 1, `0F` = Kanal 16) |
 | `0x0105` | Fade-Modus: `00` = ALL (Fader wirkt auf alle Kanäle), `FF` = ONLY (nur Pan/Tilt) |
 | `0x0106 + f·8` | Joystick-Zuordnung für Gerät f (0…11), 8 Byte, siehe unten |
-| `0x0166 … 0x01C5` | bisher immer `00` |
+| `0x0166 … 0x01C5` | immer `00`, auch nachdem alle bekannten Einstellungen geändert wurden: ungenutzt, unverändert lassen |
 | `0x01C6` | `99 66`: Endmarke |
 | `0x01C8 … 0x01FF` | Füllwerte, bisher immer gleich |
 
-Jedes Byte der Joystick-Zuordnung enthält die Kanalnummer im Gerät (ab 1), `00` = nicht zugeordnet:
+Jedes Byte der Joystick-Zuordnung enthält die Kanalnummer im Gerät (1…16), `00` = nicht zugeordnet. Je Feld gibt es nur einen Kanal, eine neue Zuordnung ersetzt die alte:
 
 | Byte | Funktion | Anzeige am Pult |
 |---|---|---|
@@ -99,7 +99,7 @@ Jedes Byte der Joystick-Zuordnung enthält die Kanalnummer im Gerät (ab 1), `00
 | 4 / 5 | Tilt fein / grob | TL / TH |
 | 6 / 7 | Tilt fein / grob, umgekehrt | TL / TH mit REVERSE |
 
-Beispiel: Gerät 2 mit Pan grob/fein auf Kanal 1/2 und Tilt grob/fein auf 3/4 = `02 01 00 00 04 03 00 00`. Die Bytes 2 und 6 sind aus dem Muster abgeleitet, nicht einzeln getestet, ebenso Kanalnummern über 8.
+Beispiel: Gerät 2 mit Pan grob/fein auf Kanal 1/2 und Tilt grob/fein auf 3/4 = `02 01 00 00 04 03 00 00`. Alle acht Felder und Kanäle über 8 sind am Pult geprüft.
 
 ### 2.3 Chases
 
@@ -108,7 +108,7 @@ Beispiel: Gerät 2 mit Pan grob/fein auf Kanal 1/2 und Tilt grob/fein auf 3/4 = 
   - Step-Byte = `Szene << 5 | Bank` (Szene 0…7, Bank 0…29). Beispiel: Bank 1 Szene 3 = `40`, Bank 2 Szene 5 = `81`.
   - Die Steps verweisen auf Szenen, sie enthalten keine Kanalwerte. Eine ganze Bank aufnehmen ([Music/Bkc]+[Midi/Rec]) legt 8 Steps an, auch für leere Szenen.
   - Beispiel Chase 2: `03 40 81 40 FC 99 66` = B1S3, B2S5, B1S3.
-- Fade und Speed sind reine Live-Fader und werden nicht gespeichert.
+- Fade, Speed und das getippte Tempo (TAP) werden nicht gespeichert.
 
 ## 3. Hintere Buchse USB-B: USB-MIDI (CH345)
 
