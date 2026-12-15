@@ -113,6 +113,8 @@ protocol BridgeTransport {
     func startSend(gapMs: Int?) async throws
     func abort() async throws
     func midi(_ bytes: [UInt8]) async throws
+    /// Call every few seconds while the live page is open: holds the low-latency mode (WLAN, firmware 3.4+). True while active.
+    func keepLive() async -> Bool
     func getConfig() async throws -> BridgeConfig
     /// Stores settings; throws `.rejected` with the bridge's messages.
     func setConfig(_ values: [(String, String)]) async throws
@@ -312,7 +314,16 @@ struct BridgeClient: BridgeTransport {
 
     func abort() async throws { _ = try await request("api/abort", method: "POST") }
 
+    func keepLive() async -> Bool {
+        guard let h = base.host else { return false }
+        return (try? await LiveLink.link(host: h).keepAlive()) ?? false
+    }
+
     func midi(_ bytes: [UInt8]) async throws {
+        if bytes.count <= 64, let h = base.host {
+            let l = await LiveLink.link(host: h)
+            if await l.available { return try await l.send(bytes) }
+        }
         let hex = bytes.map { String(format: "%02X", $0) }.joined()
         _ = try await request("api/midi", method: "POST", body: Data(hex.utf8), contentType: "text/plain")
     }

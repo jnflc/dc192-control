@@ -55,7 +55,7 @@ LIVE-STEUERUNG
 Im DMX-Betrieb hört das Pult auf seiner DIN-Buchse MIDI IN (Kanal einstellbar, Standard 1):
 Noten 0–11 = Chase 1–12, 12–19 = Szene 1–8, 20–49 = Bank 1–30, 50 = Audio, 51 = Auto, 52 = Blackout.
 Die hintere USB-Buchse („USB MIDI“) sendet nur im MIDI-Betrieb (Schalter auf MIDI) – dann meldet das Pult seine Tastendrücke an den Computer, nimmt aber keine Befehle an.
-Als Ausgang eignet sich ein USB-MIDI-Interface an MIDI IN des Pults oder die Bridge selbst (DIN-Buchse an GPIO7 beim C3 bzw. GPIO17 beim S3, einstellbar; siehe Hardware-Anleitung).
+Als Ausgang eignet sich ein USB-MIDI-Interface an MIDI IN des Pults oder die Bridge selbst (DIN-Buchse an GPIO0 beim C3 bzw. GPIO17 beim S3, einstellbar; siehe Hardware-Anleitung). Über WLAN schaltet die Bridge (ab Firmware 3.4) in einen Live-Modus mit kurzer Verzögerung, solange diese Seite offen ist; Bluetooth pausiert dabei und kommt eine Minute nach dem Verlassen der Seite zurück.
 
 BRIDGE
 • Bluetooth: „Suchen“, Bridge wählen, „Verbinden“. Braucht Bluetooth am PC. Keine Kopplung nötig.

@@ -274,6 +274,8 @@ struct ControlView: View {
     @AppStorage("midiChannel") private var channel = 1
     @AppStorage("midiDest") private var destName = ""
     @State private var sourceName = ""
+    @State private var live = false
+    @Environment(\.scenePhase) private var scenePhase
 
     private var destination: MidiEndpoint? { midi.destinations.first { $0.name == destName } }
 
@@ -285,6 +287,11 @@ struct ControlView: View {
                     ForEach(midi.destinations) { Text($0.name).tag($0.name) }
                 }
                 Stepper("Kanal \(channel)", value: $channel, in: 1...16)
+                if destName.isEmpty && state.mode != .ble {
+                    Text(live ? "Live-Modus aktiv: kurze Verzögerung, Bluetooth der Bridge pausiert."
+                              : "Live-Modus nicht aktiv (braucht Bridge-Firmware 3.4 und keine verbundene Bluetooth-App).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             } footer: {
                 Text("Das Pult nimmt MIDI am DIN-Eingang MIDI IN an, wenn der Schalter auf DMX steht. Ausgang: ein MIDI-Interface an MIDI IN des Pults oder die Bridge.")
             }
@@ -310,6 +317,15 @@ struct ControlView: View {
             }
         }
         .navigationTitle("Live-Steuerung")
+        .task(id: "\(destName)|\(state.host)|\(state.mode)|\(scenePhase == .active)") {
+            live = false
+            guard destName.isEmpty, scenePhase == .active else { return }
+            while !Task.isCancelled {
+                if !state.firmwareUpdating { live = await state.bridge.keepLive() }
+                try? await Task.sleep(for: .seconds(live ? 5 : 1))
+            }
+            LiveLink.close()
+        }
         .toolbar { Button { midi.refresh() } label: { Label("Aktualisieren", systemImage: "arrow.clockwise") } }
     }
 

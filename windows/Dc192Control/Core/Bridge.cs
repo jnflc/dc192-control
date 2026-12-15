@@ -60,6 +60,9 @@ public interface IBridge : IDisposable
     Task StartSendAsync(int? gapMs = null, CancellationToken ct = default);
     Task AbortSendAsync(CancellationToken ct = default);
     Task SendMidiAsync(byte[] bytes, CancellationToken ct = default);
+    /// <summary>Call every few seconds while the live page is open: prepares and holds the bridge's low-latency mode
+    /// (WLAN, firmware 3.4+). Returns true while it is active.</summary>
+    Task<bool> KeepLiveAsync(CancellationToken ct = default) => Task.FromResult(false);
     Task SetWifiAsync(string ssid, string password, CancellationToken ct = default);
     /// <summary>All bridge settings (firmware 3+), see firmware/src/config.cpp.</summary>
     Task<JsonElement> GetConfigAsync(CancellationToken ct = default);
@@ -411,7 +414,23 @@ public sealed class HttpBridge : IBridge
     public Task StartSendAsync(int? gapMs = null, CancellationToken ct = default) => PostAsync(gapMs is int g ? $"api/send?gap={g}" : "api/send", null, ct);
     public Task AbortSendAsync(CancellationToken ct = default) => PostAsync("api/abort", null, ct);
     public Task SendMidiAsync(byte[] bytes, CancellationToken ct = default)
-        => PostAsync("api/midi", new StringContent(Convert.ToHexString(bytes)), ct);
+        => _live is { Available: true } l && bytes.Length <= 64
+            ? l.SendAsync(bytes, ct)
+            : PostAsync("api/midi", new StringContent(Convert.ToHexString(bytes)), ct);
+
+    private LiveLink? _live;
+    private bool _disposed;
+
+    public async Task<bool> KeepLiveAsync(CancellationToken ct = default)
+    {
+        if (_live == null)
+        {
+            var l = await LiveLink.OpenAsync(_http.BaseAddress!.Host, ct: ct);
+            if (_disposed) { l.Dispose(); return false; }
+            _live = l;
+        }
+        return await _live.KeepAliveAsync(ct) && _live.LowLatency;
+    }
 
     public async Task SetWifiAsync(string ssid, string password, CancellationToken ct = default)
     {
@@ -477,7 +496,7 @@ public sealed class HttpBridge : IBridge
         protected override bool TryComputeLength(out long length) { length = _data.Length; return true; }
     }
 
-    public void Dispose() => _http.Dispose();
+    public void Dispose() { _disposed = true; _live?.Dispose(); _http.Dispose(); }
 }
 
 /// <summary>High-level procedures: read the console memory, write it back.</summary>

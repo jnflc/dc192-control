@@ -2,7 +2,7 @@
 //  - RS-485 link to the DC-192 front "USB PORT": receive memory dumps, send memory images (link.cpp)
 //  - command line protocol over USB serial (S3 only, 921600 baud) and Bluetooth LE (ble.cpp)
 //  - WLAN (station, access point fallback), mDNS <host>.local / _dc192._tcp, HTTP API
-//  - MIDI out (DIN, 31250 baud), also fed by the BLE-MIDI service
+//  - MIDI out (DIN, 31250 baud), also fed by the BLE-MIDI service and by UDP with low latency (live.cpp)
 //  - all settings in NVS, changeable with SET/CFG or /api/config (config.cpp)
 //  - firmware update over the air: POST /api/update or OTA BEGIN/W/END on the command line
 
@@ -14,11 +14,12 @@
 #include "config.h"
 #include "ble.h"
 #include "link.h"
+#include "live.h"
 #include "blog.h"
 #include <esp_system.h>
 #include <Update.h>
 
-#define FW_VERSION "3.3.0"
+#define FW_VERSION "3.4.0"
 // Marker the apps search for in a firmware file to show its version and board before updating.
 static const char FW_TAG[] = "DC192-FW:" FW_VERSION ":" BOARD_KEY ";";
 
@@ -108,7 +109,8 @@ static size_t parseHex(const String& s, uint8_t* out, size_t max) {
   return n;
 }
 
-static void midiSend(const uint8_t* b, size_t n) { MIDI_UART.write(b, n); MIDI_UART.flush(); }
+// Returns at once; the UART FIFO (128 bytes) sends in the background.
+static void midiSend(const uint8_t* b, size_t n) { MIDI_UART.write(b, n); }
 
 static void scheduleRestart(uint32_t ms = 600) { g_restartAt = millis() + ms; }
 
@@ -146,7 +148,8 @@ static String statusJson() {
   s += ",\"reset\":\"" + String(resetReasonText()) + "\"";
   s += ",\"host\":\"" + jsonEsc(g_cfg.host) + "\"";
   s += ",\"mac\":\"" + WiFi.macAddress() + "\"";
-  s += ",\"ble\":\"" + String(!g_cfg.bleOn ? "off" : bleConnected() ? "connected" : "advertising") + "\"";
+  s += ",\"ble\":\"" + String(!g_cfg.bleOn ? "off" : liveActive() ? "paused" : bleConnected() ? "connected" : "advertising") + "\"";
+  s += ",\"live\":" + String(g_wifiUp && liveActive() ? "true" : "false");
   s += ",\"ble_name\":\"" + jsonEsc(g_cfg.bleName) + "\"";
   s += "}";
   return s;
@@ -542,7 +545,7 @@ void setup() {
 #endif
   if (g_cfg.bleOn) bleBegin(g_cfg.bleName, midiSend);
   wifiStart();
-  if (g_wifiUp) httpSetup();
+  if (g_wifiUp) { httpSetup(); liveBegin(midiSend); }
 #if HAS_SERIAL_CONSOLE
   Serial.println("# READY");
 #endif
@@ -564,7 +567,7 @@ void loop() {
     while (bleReadLine(l)) { handleLine(l, g_bleOut); g_bleOut.flush(); }
   }
   linkPoll();
-  if (g_wifiUp) g_http.handleClient();
+  if (g_wifiUp) { g_http.handleClient(); livePoll(g_txState == 1 || g_otaActive || g_restartAt); }
   rescueCheck();
   if (g_restartAt && (int32_t)(millis() - g_restartAt) >= 0) ESP.restart();
   delay(1);

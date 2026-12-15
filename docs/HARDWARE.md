@@ -15,7 +15,7 @@ Zwei Varianten, gleiche Firmware-Quelle (`firmware/src/board.h`):
 | Build | `pio run -e c3` | `pio run -e s3` |
 | D− / D+ | GPIO18 / GPIO19 | GPIO19 / GPIO20 |
 | Verbindung zur App | **Bluetooth LE** und/oder **WLAN** | Bluetooth LE, WLAN und USB-Kabel am UART-Anschluss (CH343, 921 600 Baud) |
-| MIDI-Ausgang (Standard) | GPIO7 | GPIO17 |
+| MIDI-Ausgang (Standard) | GPIO0 (bis Firmware 3.3: GPIO7) | GPIO17 |
 | BOOT-Taste | GPIO9 | GPIO0 |
 | Abbild-Puffer | RAM | PSRAM |
 
@@ -36,7 +36,7 @@ Alle Einstellungen liegen im Flash der Bridge (NVS) und lassen sich aus beiden A
 | `host` | `dc192` | Hostname, erreichbar als `dc192.local` |
 | `tx_gap` | 50 | Pause zwischen zwei Paketen beim Senden ans Pult (ms, 0–1000) |
 | `baud` | 37500 | Baudrate zum Pult |
-| `midi_pin` | 7 (C3) / 17 (S3) | GPIO des DIN-MIDI-Ausgangs |
+| `midi_pin` | 0 (C3) / 17 (S3) | GPIO des DIN-MIDI-Ausgangs |
 
 Regeln:
 
@@ -61,13 +61,17 @@ Regeln:
 
 ```
 3V3 ── 33 Ω ── DIN-Pin 4
-GPIO7 (C3) bzw. GPIO17 (S3) ── 10 Ω ── DIN-Pin 5
+GPIO0 (C3) bzw. GPIO17 (S3) ── 10 Ω ── DIN-Pin 5
 GND ── DIN-Pin 2 (Schirm)
 ```
 
 Diese Buchse mit **MIDI IN** des Pults verbinden. In der Windows-App als Ausgang „Bridge (DIN-MIDI am ESP32)“ wählen; die iPad-App nutzt die Bridge, wenn kein anderes MIDI-Ziel gewählt ist.
 
 Beim C3 liegt der MIDI-Ausgang auf UART0. GPIO21 (der übliche TX-Pin) ist absichtlich nicht der Standard, weil der ROM-Bootloader dort beim Start Text ausgibt, der als MIDI-Müll beim Pult ankäme.
+
+**Live-Modus (ab 3.4, WLAN):** Solange Bluetooth läuft, muss der ESP32 den WLAN-Sparmodus eingeschaltet lassen; jedes Paket wartet dann bis zu etwa 100 ms und mehr. Die Apps schicken MIDI deshalb per UDP an Port 1920 und halten die Bridge mit Lebenszeichen im Live-Modus, solange die Seite „Live-Steuerung“ offen ist: Bluetooth pausiert, der Sparmodus ist aus. 60 s nach dem letzten Paket kommt Bluetooth zurück. Ist eine App per Bluetooth verbunden, bleibt es beim normalen Betrieb. Ist Bluetooth in den Einstellungen aus, ist der Sparmodus immer aus.
+
+Datagramm: `44 4C` Typ Folge-Nr. (2 Byte, LSB zuerst) [MIDI-Bytes, höchstens 64]; Typ `4B` = Lebenszeichen, `4D` = MIDI. Antwort: `44 4C 41` Folge-Nr. und 1 Byte Live-Modus (0/1). Ohne Antwort wiederholt der Absender das Paket mit derselben Folge-Nr.; die Bridge spielt es nur einmal. `/api/status` meldet `live` und `"ble":"paused"`.
 
 **BLE-MIDI:** Die Bridge meldet sich zusätzlich als Standard-Bluetooth-MIDI-Gerät. Was z. B. ein iPad oder eine DAW per BLE-MIDI schickt, geht am DIN-Ausgang raus.
 

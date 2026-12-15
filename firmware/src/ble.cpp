@@ -13,6 +13,7 @@ static volatile bool g_conn = false;
 static volatile uint16_t g_connHandle = 0xFFFF;
 static volatile uint16_t g_mtu = 23;
 static BleMidiFn g_midi = nullptr;
+static String g_name;
 
 static portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 static String g_in;            // received command text, guarded by g_mux
@@ -68,6 +69,19 @@ class MidiCb : public NimBLECharacteristicCallbacks {
 
 void bleBegin(const String& name, BleMidiFn midi) {
   g_midi = midi;
+  g_name = name;
+  bleStart();
+}
+
+void bleEnd() {
+  g_tx = nullptr;
+  g_conn = false;
+  g_outN = 0;
+  NimBLEDevice::deinit(true);
+}
+
+void bleStart() {
+  const String& name = g_name;
   NimBLEDevice::init(name.c_str());
   NimBLEDevice::setMTU(517);
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);

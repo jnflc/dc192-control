@@ -422,6 +422,8 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
         _ = try await locked { try await command("ABORT") { $0.hasPrefix("# OK abort") } }
     }
 
+    func keepLive() async -> Bool { false }  // only for WLAN
+
     func midi(_ bytes: [UInt8]) async throws {
         let hex = bytes.map { String(format: "%02X", $0) }.joined()
         _ = try await locked { try await command("MIDI \(hex)") { $0.hasPrefix("# OK midi") } }

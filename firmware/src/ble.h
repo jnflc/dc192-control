@@ -13,6 +13,9 @@
 typedef void (*BleMidiFn)(const uint8_t* b, size_t n);
 
 void bleBegin(const String& name, BleMidiFn midi);
+// Pause / resume (see live.cpp): bleEnd frees the radio and memory, bleStart uses the values of bleBegin.
+void bleEnd();
+void bleStart();
 bool bleConnected();
 // Next complete command line received over BLE (without '\n'); false if none.
 bool bleReadLine(String& line);

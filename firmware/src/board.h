@@ -19,7 +19,7 @@
   static const int PIN_USB_DM = 18;
   static const int PIN_USB_DP = 19;
   static const int PIN_BOOT_BTN = 9;
-  static const int DEFAULT_MIDI_PIN = 7;  // not GPIO21: the ROM bootloader prints on U0TXD at power-up
+  static const int DEFAULT_MIDI_PIN = 0;  // not GPIO21: the ROM bootloader prints on U0TXD at power-up
   #define HAS_SERIAL_CONSOLE 0            // the only USB connector is plugged into the console
   #define HAS_PSRAM_IMAGE 0
   #define HAS_LEVEL_ADC 0

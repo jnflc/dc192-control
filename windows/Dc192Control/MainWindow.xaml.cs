@@ -972,12 +972,36 @@ public sealed partial class MainWindow : Window
 
     private Button MakeNoteButton(string text, int note)
     {
-        var b = new Button { Content = text, Tag = note, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, Margin = new Thickness(2) };
+        var b = new Button { Content = text, Tag = note, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, Margin = new Thickness(2),
+            ClickMode = ClickMode.Press };   // react when pressed, not when released
         b.Click += async (_, _) => await SendNoteAsync(note);
         return b;
     }
 
     private async void Special_Click(object sender, RoutedEventArgs e) => await SendNoteAsync(int.Parse((string)((Button)sender).Tag));
+
+    private bool _liveLoop;
+
+    /// <summary>While the live page is open and MIDI goes through the bridge, keeps its low-latency mode on.</summary>
+    private async Task KeepLiveLoopAsync()
+    {
+        if (_liveLoop) return;
+        _liveLoop = true;
+        try
+        {
+            while (ControlPage.Visibility == Visibility.Visible)
+            {
+                bool live = false;
+                if (MidiOutBox.SelectedItem as string == BridgeMidiName && _busy == 0 && _bridge is IBridge b)
+                    try { live = await b.KeepLiveAsync(); } catch { }
+                LiveState.Text = MidiOutBox.SelectedItem as string != BridgeMidiName ? ""
+                    : live ? "Live-Modus aktiv: kurze Verzögerung, Bluetooth der Bridge pausiert."
+                    : _bridge is HttpBridge ? "Live-Modus nicht aktiv (braucht Bridge-Firmware 3.4 und keine verbundene Bluetooth-App)." : "";
+                await Task.Delay(live ? 5000 : 1000);
+            }
+        }
+        finally { _liveLoop = false; }
+    }
 
     private async Task SendNoteAsync(int note)
     {
@@ -1070,6 +1094,7 @@ public sealed partial class MainWindow : Window
         var tag = (args.SelectedItem as NavigationViewItem)?.Tag as string;
         ScenesPage.Visibility = tag == "scenes" ? Visibility.Visible : Visibility.Collapsed;
         ControlPage.Visibility = tag == "control" ? Visibility.Visible : Visibility.Collapsed;
+        if (tag == "control") _ = KeepLiveLoopAsync();
         DevicesPage.Visibility = tag == "devices" ? Visibility.Visible : Visibility.Collapsed;
         if (tag == "devices") RefreshDeviceList(_editDev);
         if (tag == "scenes" && _cardsDirty) RebuildDeviceCards();
