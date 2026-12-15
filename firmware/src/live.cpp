@@ -62,6 +62,8 @@ static void liveTask(void*) {
 }
 
 static void startTask() {
+  // Measured on a C3 board: fewer late packets at 15 dBm than at full power (20 dBm).
+  if (g_cfg.bleOn) WiFi.setTxPower(WIFI_POWER_15dBm);
   g_live = true;
   g_task = true;
   if (xTaskCreate(liveTask, "live", 3072, nullptr, 10, nullptr) != pdPASS) g_task = false;  // loop() keeps polling
@@ -100,6 +102,7 @@ void livePoll(bool busy) {
   } else if (!g_wanted && g_live) {
     g_live = false;
     while (g_task) delay(5);
+    WiFi.setTxPower(WIFI_POWER_19_5dBm);
     radioQuiet(false);
     blog("Live: aus (Bluetooth wieder an)");
   }
