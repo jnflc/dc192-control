@@ -165,6 +165,10 @@ Die Bridge bietet eine MTU bis 517 Byte an. Keine Kopplung nötig. Beide Apps ve
 | GET | `/api/scan` | WLAN-Netze in Reichweite (JSON; 409 mit Meldung, während ans Pult gesendet wird) |
 | POST | `/api/update` | Body = Firmware (`…-app.bin`), ab 3.3; danach Neustart. `/api/status` meldet `"ota":true` und `"board_key"` |
 
+## Pult-Abbild (ab Firmware 3.6)
+
+Das zuletzt vollständig empfangene oder hochgeladene Abbild liegt im Flash (Bereich `spiffs`, zwei Plätze zu 64 KB) und bleibt ohne Strom erhalten. Ein neues Abbild ersetzt es erst, wenn es vollständig ist. `/api/image` antwortet mit 404 und `/api/send` mit 409, solange es noch keines gibt.
+
 ## Diagnose (ab Firmware 3.2)
 
 - Der Status (`INFO`, `/api/status`) enthält zusätzlich `wifi_error` (Grund, warum das Heimnetz nicht verbindet, z. B. „Passwort falsch“ oder „Netz nicht gefunden“), `rssi`, `ap_ip`, `uptime_s`, `heap` und `reset` (Grund des letzten Neustarts).
