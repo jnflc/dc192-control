@@ -49,9 +49,6 @@ public sealed record WifiNetwork(string Ssid, int Rssi, int Channel, bool Open)
 }
 
 /// <summary>Connection to the bridge: USB serial, Bluetooth LE or WLAN/HTTP.</summary>
-/// <summary>State of the low-latency mode, a text for the user and when to call KeepLiveAsync again.</summary>
-public sealed record LiveInfo(bool Active, string Text, int NextMs);
-
 public interface IBridge : IDisposable
 {
     string Description { get; }
@@ -63,11 +60,9 @@ public interface IBridge : IDisposable
     Task StartSendAsync(int? gapMs = null, CancellationToken ct = default);
     Task AbortSendAsync(CancellationToken ct = default);
     Task SendMidiAsync(byte[] bytes, CancellationToken ct = default);
-    /// <summary>Call regularly while the live page is open: prepares and holds the bridge's low-latency mode
-    /// (WLAN: firmware 3.4+, Bluetooth: 3.5+).</summary>
-    Task<LiveInfo> KeepLiveAsync(CancellationToken ct = default) => Task.FromResult(new LiveInfo(false, "", 1000));
-    /// <summary>The live page was left.</summary>
-    Task EndLiveAsync() => Task.CompletedTask;
+    /// <summary>Call every few seconds while the live page is open: prepares and holds the bridge's low-latency mode
+    /// (WLAN, firmware 3.4+). Returns true while it is active.</summary>
+    Task<bool> KeepLiveAsync(CancellationToken ct = default) => Task.FromResult(false);
     Task SetWifiAsync(string ssid, string password, CancellationToken ct = default);
     /// <summary>All bridge settings (firmware 3+), see firmware/src/config.cpp.</summary>
     Task<JsonElement> GetConfigAsync(CancellationToken ct = default);
@@ -143,7 +138,7 @@ public abstract class LineBridge : IBridge
         return tcs.Task;
     }
 
-    protected async Task<string> CommandAsync(string cmd, Func<string, bool> match, int timeoutMs, CancellationToken ct)
+    private async Task<string> CommandAsync(string cmd, Func<string, bool> match, int timeoutMs, CancellationToken ct)
     {
         var t = Expect(match, timeoutMs, cmd.Split(' ')[0], ct);
         await WriteAsync(cmd + "\n", ct).ConfigureAwait(false);
@@ -152,7 +147,7 @@ public abstract class LineBridge : IBridge
 
     private static void ThrowIfErr(string reply) { if (reply.StartsWith("# ERR")) throw new InvalidOperationException("Bridge: " + reply[2..]); }
 
-    protected async Task<T> Locked<T>(Func<Task<T>> f, CancellationToken ct)
+    private async Task<T> Locked<T>(Func<Task<T>> f, CancellationToken ct)
     {
         await _cmd.WaitAsync(ct).ConfigureAwait(false);
         try { return await f().ConfigureAwait(false); }
@@ -212,7 +207,7 @@ public abstract class LineBridge : IBridge
         => Locked(() => CommandAsync("ABORT", l => l.StartsWith("# OK abort"), 3000, ct), ct);
 
     public Task SendMidiAsync(byte[] bytes, CancellationToken ct = default)
-        => CommandAsync("MIDI " + Convert.ToHexString(bytes), l => l.StartsWith("# OK midi"), 3000, ct);   // not behind other commands: every answer belongs to a "MIDI" line
+        => Locked(() => CommandAsync("MIDI " + Convert.ToHexString(bytes), l => l.StartsWith("# OK midi"), 3000, ct), ct);
 
     public Task SetWifiAsync(string ssid, string password, CancellationToken ct = default)
         => Locked(() => CommandAsync($"WIFI {ssid}\t{password}", l => l.StartsWith("# OK wifi") || l.StartsWith("# WIFI "), 30000, ct), ct);
@@ -426,17 +421,15 @@ public sealed class HttpBridge : IBridge
     private LiveLink? _live;
     private bool _disposed;
 
-    public async Task<LiveInfo> KeepLiveAsync(CancellationToken ct = default)
+    public async Task<bool> KeepLiveAsync(CancellationToken ct = default)
     {
         if (_live == null)
         {
             var l = await LiveLink.OpenAsync(_http.BaseAddress!.Host, ct: ct);
-            if (_disposed) { l.Dispose(); return new LiveInfo(false, "", 1000); }
+            if (_disposed) { l.Dispose(); return false; }
             _live = l;
         }
-        return await _live.KeepAliveAsync(ct) && _live.LowLatency
-            ? new LiveInfo(true, "Live-Modus aktiv: kurze Verzögerung, Bluetooth der Bridge pausiert.", 5000)
-            : new LiveInfo(false, "Live-Modus nicht aktiv (braucht Bridge-Firmware 3.4 und keine verbundene Bluetooth-App).", 1000);
+        return await _live.KeepAliveAsync(ct) && _live.LowLatency;
     }
 
     public async Task SetWifiAsync(string ssid, string password, CancellationToken ct = default)

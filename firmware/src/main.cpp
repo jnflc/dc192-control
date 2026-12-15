@@ -22,12 +22,9 @@
 #include <lwip/etharp.h>
 #include <lwip/netif.h>
 #include <lwip/tcpip.h>
-#ifdef LIVE_DIAG
-#include <esp_partition.h>
-#endif
 #include <Update.h>
 
-#define FW_VERSION "3.5.0"
+#define FW_VERSION "3.5.1"
 // Marker the apps search for in a firmware file to show its version and board before updating.
 static const char FW_TAG[] = "DC192-FW:" FW_VERSION ":" BOARD_KEY ";";
 
@@ -55,7 +52,6 @@ static bool g_otaActive = false;
 static String g_otaError;
 static volatile int g_wifiReason = 0;     // last station disconnect reason (0 = none)
 static volatile bool g_wifiGotIp = false;
-static bool g_wlanResumed = false;        // WLAN was switched on again after a pause and is not connected yet
 
 static const char* resetReasonText() {
   switch (esp_reset_reason()) {
@@ -153,8 +149,8 @@ static String statusJson() {
   s += ",\"tx_state\":" + String(g_txState);
   s += ",\"tx_pos\":" + String(g_txPos);
   s += ",\"tx_total\":" + String(IMG_PACKETS + 1);
-  bool sta = g_wifiUp && !wlanPaused() && WiFi.status() == WL_CONNECTED;
-  s += ",\"wifi\":\"" + String(wlanPaused() ? "paused" : !g_wifiUp ? "off" : sta ? "sta" : g_apMode ? "ap" : "connecting") + "\"";
+  bool sta = g_wifiUp && WiFi.status() == WL_CONNECTED;
+  s += ",\"wifi\":\"" + String(!g_wifiUp ? "off" : sta ? "sta" : g_apMode ? "ap" : "connecting") + "\"";
   s += ",\"ip\":\"" + String(!g_wifiUp ? "" : sta ? WiFi.localIP().toString() : g_apMode ? WiFi.softAPIP().toString() : "") + "\"";
   s += ",\"ssid\":\"" + jsonEsc(sta || !g_apMode ? g_cfg.ssid : g_cfg.apSsid) + "\"";
   s += ",\"ap_ip\":\"" + String(g_wifiUp && g_apMode ? WiFi.softAPIP().toString() : "") + "\"";
@@ -238,23 +234,7 @@ static void wifiStart() {
 #endif
 }
 
-// Stops the radio but keeps driver memory and settings: with Bluetooth running, RAM is too short to set WLAN up again.
-void wlanPause(bool on) {
-  if (!g_wifiUp) return;
-  if (on) { blog("WLAN: pausiert (Bluetooth-Live)"); WiFi.setAutoReconnect(false);
-    esp_wifi_disconnect();   // sign off first: otherwise the router may keep the old login and later drop the new one
-    delay(60);
-    esp_wifi_stop();
-    return;
-  }
-  g_wifiGotIp = false;
-  g_wlanResumed = true;
-  esp_err_t e = esp_wifi_start();
-  WiFi.setAutoReconnect(true);
-  if (e == ESP_OK && g_cfg.ssid.length()) e = esp_wifi_connect();
-  blog("WLAN: wieder an%s", e == ESP_OK ? "" : " - FEHLER, Neustart");
-  if (e != ESP_OK) scheduleRestart(500);
-}
+static bool wlanInUse() { return g_wlanUseMs && millis() - g_wlanUseMs < 15000; }
 
 // Asks the router for its hardware address (ARP). The router can forget the bridge without telling it; the bridge then
 // believes it is connected but nobody reaches it (seen for 8 minutes after a quick reconnect).
@@ -275,7 +255,7 @@ static void routerWatch(bool busy) {
   static uint32_t stepMs = 0, upMs = 0;
   static uint8_t step = 0, missed = 0;
   static bool known = false;             // a router that never answers such requests is not watched
-  if (!g_wifiGotIp || g_apMode || busy || liveActive() || wlanPaused()) { step = missed = 0; upMs = stepMs = millis(); return; }
+  if (!g_wifiGotIp || g_apMode || busy || liveActive()) { step = missed = 0; upMs = stepMs = millis(); return; }
   const uint32_t wait = step ? 1000 : (missed || millis() - upMs < 60000) ? 4000 : 20000;
   if (millis() - stepMs < wait) return;
   stepMs = millis();
@@ -294,31 +274,24 @@ static void routerWatch(bool busy) {
   }
 }
 
-// Keeps trying the home network. The library gives up after some kinds of failure, e.g. when the single attempt
-// after a pause fails. If WLAN is not back 60 s after a pause, the bridge restarts once.
+// Keeps trying the home network. The library gives up after some kinds of failure, e.g. when the
+// router refuses the login once.
 static void wlanWatch(bool busy) {
   static uint32_t downMs = 0, tryMs = 0;
-  if (!g_wifiUp || !g_cfg.ssid.length() || wlanPaused()) { downMs = 0; return; }
-  if (g_wifiGotIp) { downMs = 0; g_wlanResumed = false; return; }
+  if (!g_wifiUp || !g_cfg.ssid.length()) { downMs = 0; return; }
+  if (g_wifiGotIp) { downMs = 0; return; }
   const uint32_t now = millis() | 1;
   if (!downMs) { downMs = tryMs = now; return; }
-  if (g_wlanResumed && now - downMs > 60000 && !busy && !bleConnected()) {
-    g_wlanResumed = false;
-    blog("WLAN: nach der Pause nicht zurueck, Neustart");
-    scheduleRestart(500);
-  } else if (now - tryMs > (g_apMode ? 60000u : 10000u)) {
+  if (now - tryMs > (g_apMode ? 60000u : 10000u)) {
     tryMs = now;
     if (!busy && !(g_apMode && WiFi.softAPgetStationNum())) wlanRetry();   // a retry disturbs devices in the own network
   }
 }
 
-bool wlanInUse() { return g_wlanUseMs && millis() - g_wlanUseMs < 15000; }
-
 // Networks in range as JSON (strongest first, one entry per name); "" if WLAN is off or busy.
 static String wifiScanJson(String& err) {
   if (!g_wifiUp) { err = "WLAN der Bridge ist aus"; return ""; }
   if (g_txState == 1) { err = "Bridge sendet gerade an das Pult"; return ""; }
-  bleLiveEnd();
   blog("WLAN: suche Netze");
   int n = WiFi.scanNetworks(false, false);
   if (n < 0) { err = "Suche fehlgeschlagen"; return ""; }
@@ -485,16 +458,6 @@ static void httpSetup() {
     g_http.send(200, "text/plain", String(n));
   });
   g_http.on("/api/log", HTTP_GET, [] { cors(); g_http.send(200, "text/plain; charset=utf-8", blogText()); });
-#ifdef LIVE_DIAG
-  g_http.on("/api/coredump", HTTP_GET, [] {
-    const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, nullptr);
-    if (!p) { g_http.send(404, "text/plain", "-"); return; }
-    g_http.setContentLength(p->size);
-    g_http.send(200, "application/octet-stream", "");
-    uint8_t b[512];
-    for (size_t i = 0; i < p->size; i += sizeof(b)) { esp_partition_read(p, i, b, sizeof(b)); g_http.client().write(b, sizeof(b)); }
-  });
-#endif
   g_http.on("/api/scan", HTTP_GET, [] {
     cors();
     String err, j = wifiScanJson(err);
@@ -595,16 +558,9 @@ static void handleLine(String s, Print& out) {
     cfgSet("ssid", t < 0 ? a : a.substring(0, t));
     cfgSet("pass", t < 0 ? "" : a.substring(t + 1));
     out.println("# OK wifi");
-    bleLiveEnd();
     if (g_cfg.wifiOn) wifiStart();
-  } else if (s == "WIFIOFF") { cfgSet("ssid", ""); cfgSet("pass", ""); out.println("# OK wifioff"); bleLiveEnd(); if (g_cfg.wifiOn) wifiStart(); }
-  else if (s.startsWith("LIVE ")) {  // LIVE <interval> <rtt>: keep live mode over Bluetooth, LIVE 0: end (see live.h)
-    int units = 0, rtt = 0;
-    sscanf(s.c_str() + 5, "%d %d", &units, &rtt);
-    if (units <= 0) bleLiveEnd();
-    int st = units > 0 && &out == &g_bleOut ? bleLiveKeep(units, rtt > 0 ? rtt : 0) : 0;
-    out.printf("# OK live %d %u\n", st, (unsigned)bleInterval() * 1250);
-  } else if (s.startsWith("MIDI ")) {
+  } else if (s == "WIFIOFF") { cfgSet("ssid", ""); cfgSet("pass", ""); out.println("# OK wifioff"); if (g_cfg.wifiOn) wifiStart(); }
+  else if (s.startsWith("MIDI ")) {
     uint8_t b[256];
     size_t n = parseHex(s.substring(5), b, sizeof(b));
     midiSend(b, n);
@@ -675,11 +631,7 @@ void setup() {
   if (g_cfg.bleOn) bleBegin(g_cfg.bleName, midiSend);
   wifiStart();
   if (g_wifiUp) { httpSetup(); liveBegin(midiSend); }
-#ifdef LIVE_DIAG
-  esp_task_wdt_init(90, true);   // the pause experiment blocks loop() for up to 60 s
-#else
   esp_task_wdt_init(45, true);   // longer than the 20 s an upload may stall
-#endif
   enableLoopWDT();               // restarts the bridge if loop() hangs
 #if HAS_SERIAL_CONSOLE
   Serial.println("# READY");
@@ -703,8 +655,7 @@ void loop() {
   }
   linkPoll();
   const bool busy = g_txState == 1 || g_otaActive || g_restartAt;
-  if (g_wifiUp && !wlanPaused()) { g_http.handleClient(); livePoll(busy); }
-  bleLivePoll(busy);
+  if (g_wifiUp) { g_http.handleClient(); livePoll(busy); }
   wlanWatch(busy);
   routerWatch(busy);
   rescueCheck();

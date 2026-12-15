@@ -39,7 +39,6 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
     private let gate = Gate()
     private var bridgeIds = Set<UUID>()
     private var userClosing = false
-    private var rttMs = 0
     /// Called on the main thread when the link drops without the user asking for it.
     var onUnexpectedDisconnect: (() -> Void)?
 
@@ -423,37 +422,11 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
         _ = try await locked { try await command("ABORT") { $0.hasPrefix("# OK abort") } }
     }
 
-    /// Live mode over Bluetooth (firmware 3.5+, see firmware/src/live.h): short interval (Apple devices: 15 ms at best),
-    /// WLAN of the bridge paused.
-    func keepLive() async -> LiveInfo {
-        let last = q.sync { rttMs }
-        let r: (reply: String, ms: Int)? = try? await locked {
-            let t0 = DispatchTime.now().uptimeNanoseconds
-            let reply = try await command("LIVE 12 \(last)", timeout: 4) { $0.hasPrefix("# OK live") || $0.hasPrefix("# ERR unknown") }
-            return (reply, Int((DispatchTime.now().uptimeNanoseconds - t0 + 999_999) / 1_000_000))
-        }
-        guard let r else { return LiveInfo() }
-        let p = r.reply.split(separator: " ")
-        guard p.count >= 5, let mode = Int(p[3]), let us = Int(p[4]) else {
-            return LiveInfo(text: "Bluetooth ohne Live-Modus (braucht Bridge-Firmware 3.5).", next: 5)
-        }
-        q.sync { rttMs = r.ms }
-        let t = "Takt \((Double(us) / 1000).formatted(.number.precision(.fractionLength(0...2)))) ms, Antwort nach \(r.ms) ms"
-        switch mode {
-        case 1: return LiveInfo(active: true, text: "Live-Modus über Bluetooth aktiv: \(t). WLAN der Bridge pausiert.")
-        case 2: return LiveInfo(active: true, text: "Live-Modus über Bluetooth: \(t). WLAN bleibt an, solange es eine andere App benutzt.")
-        default: return LiveInfo(text: "Live-Modus nicht aktiv.")
-        }
-    }
-
-    func endLive() async {
-        _ = try? await locked { try await command("LIVE 0", timeout: 2) { $0.hasPrefix("# OK live") || $0.hasPrefix("# ERR unknown") } }
-    }
+    func keepLive() async -> Bool { false }  // only for WLAN
 
     func midi(_ bytes: [UInt8]) async throws {
         let hex = bytes.map { String(format: "%02X", $0) }.joined()
-        // Not behind other commands: every answer belongs to a "MIDI" line.
-        _ = try await command("MIDI \(hex)") { $0.hasPrefix("# OK midi") }
+        _ = try await locked { try await command("MIDI \(hex)") { $0.hasPrefix("# OK midi") } }
     }
 
     func getConfig() async throws -> BridgeConfig {

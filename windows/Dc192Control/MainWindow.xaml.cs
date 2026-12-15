@@ -695,7 +695,6 @@ public sealed partial class MainWindow : Window
         "ap" => $"eigenes Netz {st.Ssid} ({st.Ip})",
         "sta" => $"{st.Ssid} ({st.Ip}{(st.Host != "" ? ", " + st.Host + ".local" : "")}{(st.Rssi != 0 ? $", {st.Rssi} dBm" : "")})",
         "connecting" => $"verbinde mit {st.Ssid} …",
-        "paused" => "pausiert (Live-Modus über Bluetooth)",
         _ => $"{st.Wifi} {st.Ssid} {st.Ip}".Trim(),
     };
 
@@ -992,18 +991,16 @@ public sealed partial class MainWindow : Window
         {
             while (ControlPage.Visibility == Visibility.Visible)
             {
-                LiveInfo info = new(false, "", 1000);
+                bool live = false;
                 if (MidiOutBox.SelectedItem as string == BridgeMidiName && _busy == 0 && _bridge is IBridge b)
-                    try { info = await b.KeepLiveAsync(); } catch { }
-                LiveState.Text = info.Text;
-                await Task.Delay(info.NextMs);
+                    try { live = await b.KeepLiveAsync(); } catch { }
+                LiveState.Text = MidiOutBox.SelectedItem as string != BridgeMidiName ? ""
+                    : live ? "Live-Modus aktiv: kurze Verzögerung, Bluetooth der Bridge pausiert."
+                    : _bridge is HttpBridge ? "Live-Modus nicht aktiv (braucht Bridge-Firmware 3.4 und keine verbundene Bluetooth-App)." : "";
+                await Task.Delay(live ? 5000 : 1000);
             }
         }
-        finally
-        {
-            _liveLoop = false;
-            if (_bridge is IBridge b) try { await b.EndLiveAsync(); } catch { }
-        }
+        finally { _liveLoop = false; }
     }
 
     private async Task SendNoteAsync(int note)
