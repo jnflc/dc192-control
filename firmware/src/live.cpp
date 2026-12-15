@@ -1,19 +1,23 @@
 #include "live.h"
-#include <AsyncUDP.h>
 #include <WiFi.h>
+#include <lwip/sockets.h>
 #include "ble.h"
 #include "blog.h"
 #include "config.h"
 
 static const uint32_t LIVE_HOLD_MS = 60000;
 
-static AsyncUDP g_udp;
+// Memory is short while WLAN and Bluetooth both run, so the socket is polled from loop() in normal operation and gets
+// its own task only in live mode, when Bluetooth has released its memory.
+static int g_sock = -1;
 static LiveMidiFn g_midiOut = nullptr;
 static volatile uint32_t g_lastMs = 0;
 static volatile bool g_wanted = false;
 static volatile bool g_live = false;
+static volatile bool g_task = false;      // the receive task owns the socket
+static bool g_quiet = false;              // Bluetooth paused (live mode or update)
 
-// Recently played MIDI datagrams. Only touched by the AsyncUDP task.
+// Recently played MIDI datagrams.
 struct Seen { uint32_t ip; uint16_t port; uint16_t seq; bool used; };
 static Seen g_seen[32];
 static uint8_t g_seenPos = 0;
@@ -25,36 +29,68 @@ static bool firstTime(uint32_t ip, uint16_t port, uint16_t seq) {
   return true;
 }
 
-static void onPacket(AsyncUDPPacket& p) {
-  const uint8_t* d = p.data();
-  size_t n = p.length();
-  if (n < 5 || n > 69 || d[0] != 'D' || d[1] != 'L' || (d[2] != 'K' && d[2] != 'M')) return;
-  if (d[2] == 'M' && n > 5 && firstTime((uint32_t)p.remoteIP(), p.remotePort(), d[3] | (d[4] << 8))) g_midiOut(d + 5, n - 5);
+// Handles one datagram; false if none arrived.
+static bool receiveOne(int flags) {
+  uint8_t d[80];
+  sockaddr_in from;
+  socklen_t fl = sizeof(from);
+  int n = recvfrom(g_sock, d, sizeof(d), flags, (sockaddr*)&from, &fl);
+  if (n < 0) return false;
+  if (n < 5 || n > 69 || d[0] != 'D' || d[1] != 'L' || (d[2] != 'K' && d[2] != 'M')) return true;
+  if (d[2] == 'M' && n > 5 && firstTime(from.sin_addr.s_addr, from.sin_port, d[3] | (d[4] << 8))) g_midiOut(d + 5, n - 5);
   g_lastMs = millis();
   g_wanted = true;
   uint8_t a[6] = {'D', 'L', 'A', d[3], d[4], (uint8_t)(g_live ? 1 : 0)};
-  p.write(a, sizeof(a));
+  sendto(g_sock, a, sizeof(a), 0, (sockaddr*)&from, fl);
+  return true;
+}
+
+static void liveTask(void*) {
+  while (g_live) if (!receiveOne(0)) vTaskDelay(1);   // waits up to SO_RCVTIMEO for a datagram
+  g_task = false;
+  vTaskDelete(nullptr);
+}
+
+static void startTask() {
+  g_live = true;
+  g_task = true;
+  if (xTaskCreate(liveTask, "live", 3072, nullptr, 10, nullptr) != pdPASS) g_task = false;  // loop() keeps polling
+}
+
+// Bluetooth off before sleep off, and the other way round: both at once abort the chip.
+void radioQuiet(bool on) {
+  if (on == g_quiet || !g_cfg.bleOn) return;
+  g_quiet = on;
+  if (on) { bleEnd(); WiFi.setSleep(false); }
+  else { WiFi.setSleep(true); bleStart(); }
 }
 
 void liveBegin(LiveMidiFn midi) {
   g_midiOut = midi;
-  if (!g_cfg.bleOn) { WiFi.setSleep(false); g_live = true; }  // without Bluetooth there is no reason to sleep at all
-  if (!g_udp.listen(LIVE_PORT)) { blog("Live: UDP-Port %u nicht verfuegbar", LIVE_PORT); return; }
-  g_udp.onPacket(onPacket);
+  g_sock = socket(AF_INET, SOCK_DGRAM, 0);
+  sockaddr_in a = {};
+  a.sin_family = AF_INET;
+  a.sin_port = htons(LIVE_PORT);
+  a.sin_addr.s_addr = INADDR_ANY;
+  if (g_sock < 0 || bind(g_sock, (sockaddr*)&a, sizeof(a)) < 0) { blog("Live: UDP-Port %u nicht verfuegbar", LIVE_PORT); g_sock = -1; return; }
+  timeval tv = {0, 200000};
+  setsockopt(g_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  if (!g_cfg.bleOn) { WiFi.setSleep(false); startTask(); }  // without Bluetooth there is no reason to sleep at all
 }
 
 void livePoll(bool busy) {
+  if (g_sock < 0) return;
+  if (!g_task) for (int i = 0; i < 8 && receiveOne(MSG_DONTWAIT); i++) {}
   if (!g_cfg.bleOn || busy) return;
   if (g_wanted && millis() - g_lastMs > LIVE_HOLD_MS) g_wanted = false;
   if (g_wanted && !g_live && !bleConnected()) {
-    bleEnd();                // first Bluetooth off, then sleep off: the other order aborts the chip
-    WiFi.setSleep(false);
-    g_live = true;
+    radioQuiet(true);
+    startTask();
     blog("Live: an (Bluetooth pausiert)");
   } else if (!g_wanted && g_live) {
-    WiFi.setSleep(true);
     g_live = false;
-    bleStart();
+    while (g_task) delay(5);
+    radioQuiet(false);
     blog("Live: aus (Bluetooth wieder an)");
   }
 }

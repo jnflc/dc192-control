@@ -350,12 +350,15 @@ static void httpSetup() {
   g_http.on("/api/update", HTTP_POST, [] {
     cors();
     if (otaEnd()) g_http.send(200, "text/plain; charset=utf-8", "OK, Bridge startet neu");
-    else g_http.send(400, "text/plain; charset=utf-8", g_otaError);
+    else { g_http.send(400, "text/plain; charset=utf-8", g_otaError); if (!liveActive()) radioQuiet(false); }
   }, [] {
     HTTPRaw& raw = g_http.raw();
-    if (raw.status == RAW_START) otaBegin(0);
+    if (raw.status == RAW_START) { if (otaBegin(0)) radioQuiet(true); }  // with Bluetooth on, RAM is too short for a fast upload
     else if (raw.status == RAW_WRITE) otaWrite(raw.buf, raw.currentSize);
-    else if (raw.status == RAW_ABORTED && g_otaActive) { Update.abort(); g_otaActive = false; g_otaError = "Upload abgebrochen"; blog("Update: abgebrochen"); }
+    else if (raw.status == RAW_ABORTED) {
+      if (g_otaActive) { Update.abort(); g_otaActive = false; g_otaError = "Upload abgebrochen"; blog("Update: abgebrochen"); }
+      if (!liveActive()) radioQuiet(false);
+    }
   });
   g_http.on("/api/receive", HTTP_POST, [] { cors(); linkResetReceive(); g_http.send(200, "text/plain", "OK"); });
   g_http.on("/api/send", HTTP_POST, [] {

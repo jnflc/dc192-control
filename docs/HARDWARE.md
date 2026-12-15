@@ -98,7 +98,7 @@ python -m esptool --chip esp32c3 write_flash 0x0 bootloader.bin 0x8000 partition
 
 ### Update über die App (ab Firmware 3.3)
 
-Ab 3.3 hat der C3 zwei App-Bereiche (`min_spiffs.csv`, je 1,9 MB; vorher `huge_app.csv` ohne Update-Platz), der S3 hatte sie schon (`default_16MB.csv`). Die Apps enthalten die passende `…-app.bin` und spielen sie auf der Seite „Bridge“ per WLAN (`POST /api/update`), USB oder Bluetooth (`OTA`-Befehle) auf. Die Bridge prüft das Abbild (Prüfsumme, Chiptyp) erst am Ende und startet nur dann neu; bei Abbruch läuft die alte Firmware weiter. Firmware-Dateien tragen die Kennung `DC192-FW:<version>:<c3|s3>;`, daran erkennen die Apps Version und Board.
+Ab 3.3 hat der C3 zwei App-Bereiche (`min_spiffs.csv`, je 1,9 MB; vorher `huge_app.csv` ohne Update-Platz), der S3 hatte sie schon (`default_16MB.csv`). Die Apps enthalten die passende `…-app.bin` und spielen sie auf der Seite „Bridge“ per WLAN (`POST /api/update`), USB oder Bluetooth (`OTA`-Befehle) auf. Die Bridge prüft das Abbild (Prüfsumme, Chiptyp) erst am Ende und startet nur dann neu; bei Abbruch läuft die alte Firmware weiter. Beim Update per WLAN pausiert ab 3.4 Bluetooth, weil der Arbeitsspeicher sonst zu knapp ist (mit 3.3 brach der Upload auf einem C3 ab). Firmware-Dateien tragen die Kennung `DC192-FW:<version>:<c3|s3>;`, daran erkennen die Apps Version und Board.
 
 Einmalig nötig: der Umstieg von Firmware vor 3.3 per USB (C3 wegen der neuen Partitionstabelle mit allen Teilen, S3 reicht `firmware.bin` an 0x10000).
 
