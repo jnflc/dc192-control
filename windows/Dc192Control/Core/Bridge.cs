@@ -269,7 +269,7 @@ public abstract class LineBridge : IBridge
     {
         var r = await CommandAsync($"OTA BEGIN {fw.Length}", l => l.StartsWith("# OK ota begin") || l.StartsWith("# ERR"), 15000, ct);
         if (r.StartsWith("# ERR") && !r.StartsWith("# ERR ota"))
-            throw new InvalidOperationException("Die Firmware der Bridge kann sich noch nicht selbst aktualisieren (ab Version 3.3). Einmal per USB-Kabel flashen, siehe Hilfe.");
+            throw new InvalidOperationException("Die Firmware der Bridge kann sich noch nicht selbst aktualisieren (ab Version 3.3). Einmal unter „Bridge“ → „Neue Bridge per USB einrichten …“ installieren.");
         OtaCheck(r);
         const int chunk = 512;
         var pending = new Queue<Task<string>>();
@@ -466,7 +466,7 @@ public sealed class HttpBridge : IBridge
         catch (HttpRequestException ex) { throw new InvalidOperationException(Explain(ex), ex); }
         var body = await r.Content.ReadAsStringAsync(ct);
         if (r.StatusCode == System.Net.HttpStatusCode.NotFound)
-            throw new InvalidOperationException("Die Firmware der Bridge kann sich noch nicht selbst aktualisieren (ab Version 3.3). Einmal per USB-Kabel flashen, siehe Hilfe.");
+            throw new InvalidOperationException("Die Firmware der Bridge kann sich noch nicht selbst aktualisieren (ab Version 3.3). Einmal unter „Bridge“ → „Neue Bridge per USB einrichten …“ installieren.");
         if (!r.IsSuccessStatusCode) throw new InvalidOperationException(body);
         progress?.Report(1);
     }

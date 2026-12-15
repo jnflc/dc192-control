@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         var b = BundledFirmware(key);
         var text = $"In der Bridge: Firmware {st.Firmware} ({st.Board})." + (b != null ? $" In dieser App enthalten: {b.Version}." : "");
         if (!st.Ota)
-            text += "\nDiese Firmware kann sich noch nicht selbst aktualisieren. Einmal per USB-Kabel flashen (Hilfe → „Bridge-Firmware“), danach geht jedes weitere Update hier.";
+            text += "\nDiese Firmware kann sich noch nicht selbst aktualisieren. Einmal mit „Neue Bridge per USB einrichten …“ installieren, danach geht jedes weitere Update über die Verbindung.";
         else if (b == null)
             text += "\nDiese App-Version enthält keine Firmware für dieses Board. Mit „Andere Datei …“ kannst du eine „…-app.bin“ aus einem Release aufspielen.";
         else

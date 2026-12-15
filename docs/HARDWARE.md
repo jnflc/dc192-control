@@ -77,6 +77,8 @@ Datagramm: `44 4C` Typ Folge-Nr. (2 Byte, LSB zuerst) [MIDI-Bytes, höchstens 64
 
 ## Firmware flashen
 
+**Am einfachsten mit der Windows-App:** Seite „Bridge“ → „Neue Bridge per USB einrichten …“. Sie erkennt ESP32-C3 (ab 4 MB Flash) und ESP32-S3 (16 MB) über den Bootloader im Chip, schreibt alle Teile, vergleicht die MD5-Summen und lässt die Einstellungen (NVS) stehen, wenn man sie nicht zurücksetzt. Die folgenden Wege sind für andere Systeme oder die Kommandozeile.
+
 ```powershell
 cd firmware
 python -m platformio run -e c3 -t upload

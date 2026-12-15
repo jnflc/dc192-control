@@ -315,6 +315,9 @@
                             <Button x:Name="FwFileButton" Content="Andere Datei …" Click="FwFile_Click" IsEnabled="False" />
                         </StackPanel>
                         <ProgressBar x:Name="FwProgress" Maximum="1" Visibility="Collapsed" />
+                        <TextBlock TextWrapping="Wrap" Opacity="0.8" Margin="0,8,0,0"
+                                   Text="Neues Board oder Bridge startet nicht mehr? Die App installiert die Firmware direkt über das USB-Kabel, ohne weitere Programme." />
+                        <Button x:Name="FwInstallButton" Content="Neue Bridge per USB einrichten …" Click="FwInstall_Click" />
 
                         <!-- ===== bridge settings ===== -->
                         <TextBlock Text="Bridge-Einstellungen" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />

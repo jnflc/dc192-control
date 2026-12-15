@@ -64,10 +64,17 @@ jobs:
         with:
           name: dc192-bridge-firmware
           path: fw
-      - name: Bundle bridge firmware (for updates from the app)
+      - name: Bundle bridge firmware (for updates and the first installation from the app)
         shell: bash
         run: |
-          for t in c3 s3; do mkdir -p firmware/.pio/build/$t; cp fw/dc192-bridge-$t-app.bin firmware/.pio/build/$t/firmware.bin; done
+          set -e
+          for t in c3 s3; do
+            B=firmware/.pio/build/$t; mkdir -p $B
+            cp fw/dc192-bridge-$t-app.bin $B/firmware.bin
+            # bootloader and partition table are the first parts of the merged image
+            head -c 32768 fw/dc192-bridge-$t-merged.bin > $B/bootloader.bin
+            head -c 35840 fw/dc192-bridge-$t-merged.bin | tail -c 3072 > $B/partitions.bin
+          done
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"

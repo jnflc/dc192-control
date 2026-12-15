@@ -36,5 +36,14 @@
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\firmware\.pio\build\s3\firmware.bin" Link="Firmware\dc192-bridge-s3.bin" Condition="Exists('..\..\firmware\.pio\build\s3\firmware.bin')"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- for the first installation over USB (Core/UsbFlash.cs) -->
+    <Content Include="..\..\firmware\.pio\build\c3\bootloader.bin" Link="Firmware\dc192-bridge-c3-bootloader.bin" Condition="Exists('..\..\firmware\.pio\build\c3\bootloader.bin')"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\firmware\.pio\build\c3\partitions.bin" Link="Firmware\dc192-bridge-c3-partitions.bin" Condition="Exists('..\..\firmware\.pio\build\c3\partitions.bin')"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\firmware\.pio\build\s3\bootloader.bin" Link="Firmware\dc192-bridge-s3-bootloader.bin" Condition="Exists('..\..\firmware\.pio\build\s3\bootloader.bin')"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\firmware\.pio\build\s3\partitions.bin" Link="Firmware\dc192-bridge-s3-partitions.bin" Condition="Exists('..\..\firmware\.pio\build\s3\partitions.bin')"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
