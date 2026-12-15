@@ -18,6 +18,13 @@
 #include "blog.h"
 #include <esp_system.h>
 #include <esp_wifi.h>
+#include <esp_task_wdt.h>
+#include <lwip/etharp.h>
+#include <lwip/netif.h>
+#include <lwip/tcpip.h>
+#ifdef LIVE_DIAG
+#include <esp_partition.h>
+#endif
 #include <Update.h>
 
 #define FW_VERSION "3.5.0"
@@ -30,7 +37,13 @@ static HardwareSerial& MIDI_UART = Serial2;
 static HardwareSerial& MIDI_UART = Serial;   // UART0, routed to the MIDI pin
 #endif
 
-static WebServer g_http(80);
+// The library waits only 1 s for the next piece of an upload; with a weak signal that aborts firmware updates.
+class HttpServer : public WebServer {
+ public:
+  using WebServer::WebServer;
+  void patient() { _currentClient.setTimeout(20); }
+};
+static HttpServer g_http(80);
 static bool g_wifiUp = false;
 static uint32_t g_wlanUseMs = 0;          // last request of an app over WLAN (0 = none yet)
 static bool g_apMode = false;
@@ -42,6 +55,7 @@ static bool g_otaActive = false;
 static String g_otaError;
 static volatile int g_wifiReason = 0;     // last station disconnect reason (0 = none)
 static volatile bool g_wifiGotIp = false;
+static bool g_wlanResumed = false;        // WLAN was switched on again after a pause and is not connected yet
 
 static const char* resetReasonText() {
   switch (esp_reset_reason()) {
@@ -76,7 +90,8 @@ static void onWifiEvent(arduino_event_id_t ev, arduino_event_info_t info) {
     case ARDUINO_EVENT_WIFI_STA_CONNECTED: blog("WLAN: mit %s verbunden, warte auf IP", g_cfg.ssid.c_str()); break;
     case ARDUINO_EVENT_WIFI_STA_GOT_IP:
       g_wifiReason = 0; g_wifiGotIp = true;
-      blog("WLAN: IP %s, Signal %d dBm", IPAddress(info.got_ip.ip_info.ip.addr).toString().c_str(), WiFi.RSSI());
+      blog("WLAN: IP %s, Signal %d dBm, Sender %s Kanal %d", IPAddress(info.got_ip.ip_info.ip.addr).toString().c_str(), WiFi.RSSI(),
+           WiFi.BSSIDstr().c_str(), (int)WiFi.channel());
       break;
     case ARDUINO_EVENT_WIFI_STA_DISCONNECTED: {
       int r = info.wifi_sta_disconnected.reason;
@@ -169,6 +184,12 @@ static void onLinkEvent(const char* ev, int a, int b) {
 }
 
 // ---------- WLAN ----------
+static void wlanRetry() {
+  esp_wifi_disconnect();
+  esp_err_t e = esp_wifi_connect();
+  blog("WLAN: neuer Versuch%s%s", e == ESP_OK ? "" : " - ", e == ESP_OK ? "" : esp_err_to_name(e));
+}
+
 static void wifiStart() {
   WiFi.persistent(false);
   g_apMode = false;
@@ -178,14 +199,21 @@ static void wifiStart() {
   if (g_cfg.ssid.length()) {
     WiFi.mode(WIFI_STA);
     blog("WLAN: verbinde mit %s", g_cfg.ssid.c_str());
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);          // several access points with the same name: take the strongest,
+    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);      // not the first one found
     WiFi.begin(g_cfg.ssid.c_str(), g_cfg.pass.c_str());
     uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { delay(100); linkPoll(); }
+    uint32_t tTry = t0;
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) {
+      delay(100);
+      linkPoll();
+      if (millis() - tTry > 8000) { tTry = millis(); wlanRetry(); }   // the search alone takes up to 5 s; the library repeats a refused login only once
+    }
   }
   // Without Bluetooth the access point is the only way in, so it is forced on.
   bool ap = WiFi.status() != WL_CONNECTED && (g_cfg.apFallback || !g_cfg.bleOn || !g_cfg.ssid.length());
   if (g_cfg.ssid.length() && WiFi.status() != WL_CONNECTED)
-    blog("WLAN: Heimnetz nach 15 s nicht erreicht - %s", g_wifiReason ? wifiReasonText(g_wifiReason).c_str() : "keine Antwort");
+    blog("WLAN: Heimnetz nach 20 s nicht erreicht - %s", g_wifiReason ? wifiReasonText(g_wifiReason).c_str() : "keine Antwort");
   if (ap) {
     WiFi.mode(g_cfg.ssid.length() ? WIFI_AP_STA : WIFI_AP);
     if (g_cfg.apPass.length()) WiFi.softAP(g_cfg.apSsid.c_str(), g_cfg.apPass.c_str());
@@ -213,12 +241,75 @@ static void wifiStart() {
 // Stops the radio but keeps driver memory and settings: with Bluetooth running, RAM is too short to set WLAN up again.
 void wlanPause(bool on) {
   if (!g_wifiUp) return;
-  if (on) { blog("WLAN: pausiert (Bluetooth-Live)"); WiFi.setAutoReconnect(false); esp_wifi_stop(); return; }
+  if (on) { blog("WLAN: pausiert (Bluetooth-Live)"); WiFi.setAutoReconnect(false);
+    esp_wifi_disconnect();   // sign off first: otherwise the router may keep the old login and later drop the new one
+    delay(60);
+    esp_wifi_stop();
+    return;
+  }
+  g_wifiGotIp = false;
+  g_wlanResumed = true;
   esp_err_t e = esp_wifi_start();
   WiFi.setAutoReconnect(true);
   if (e == ESP_OK && g_cfg.ssid.length()) e = esp_wifi_connect();
   blog("WLAN: wieder an%s", e == ESP_OK ? "" : " - FEHLER, Neustart");
   if (e != ESP_OK) scheduleRestart(500);
+}
+
+// Asks the router for its hardware address (ARP). The router can forget the bridge without telling it; the bridge then
+// believes it is connected but nobody reaches it (seen for 8 minutes after a quick reconnect).
+static volatile bool g_arpOk = false;
+static void arpAsk(void*) {
+  netif* n = netif_default;
+  if (!n || ip4_addr_isany_val(*netif_ip4_gw(n))) return;
+  etharp_cleanup_netif(n);
+  etharp_request(n, netif_ip4_gw(n));
+}
+static void arpCheck(void*) {
+  netif* n = netif_default;
+  eth_addr* mac; const ip4_addr_t* ip;
+  g_arpOk = n && etharp_find_addr(n, netif_ip4_gw(n), &mac, &ip) >= 0;
+}
+
+static void routerWatch(bool busy) {
+  static uint32_t stepMs = 0, upMs = 0;
+  static uint8_t step = 0, missed = 0;
+  static bool known = false;             // a router that never answers such requests is not watched
+  if (!g_wifiGotIp || g_apMode || busy || liveActive() || wlanPaused()) { step = missed = 0; upMs = stepMs = millis(); return; }
+  const uint32_t wait = step ? 1000 : (missed || millis() - upMs < 60000) ? 4000 : 20000;
+  if (millis() - stepMs < wait) return;
+  stepMs = millis();
+  if (step == 0) { g_arpOk = false; tcpip_callback(arpAsk, nullptr); step = 1; }
+  else if (step == 1) { tcpip_callback(arpCheck, nullptr); step = 2; }
+  else {
+    step = 0;
+    if (g_arpOk) { known = true; missed = 0; }
+    else if (known && ++missed >= 3) {
+      missed = 0;
+      if (wlanInUse()) return;           // an app reaches the bridge, so the connection works
+      blog("WLAN: Router antwortet nicht mehr, melde neu an");
+      g_wifiGotIp = false;
+      wlanRetry();
+    }
+  }
+}
+
+// Keeps trying the home network. The library gives up after some kinds of failure, e.g. when the single attempt
+// after a pause fails. If WLAN is not back 60 s after a pause, the bridge restarts once.
+static void wlanWatch(bool busy) {
+  static uint32_t downMs = 0, tryMs = 0;
+  if (!g_wifiUp || !g_cfg.ssid.length() || wlanPaused()) { downMs = 0; return; }
+  if (g_wifiGotIp) { downMs = 0; g_wlanResumed = false; return; }
+  const uint32_t now = millis() | 1;
+  if (!downMs) { downMs = tryMs = now; return; }
+  if (g_wlanResumed && now - downMs > 60000 && !busy && !bleConnected()) {
+    g_wlanResumed = false;
+    blog("WLAN: nach der Pause nicht zurueck, Neustart");
+    scheduleRestart(500);
+  } else if (now - tryMs > (g_apMode ? 60000u : 10000u)) {
+    tryMs = now;
+    if (!busy && !(g_apMode && WiFi.softAPgetStationNum())) wlanRetry();   // a retry disturbs devices in the own network
+  }
 }
 
 bool wlanInUse() { return g_wlanUseMs && millis() - g_wlanUseMs < 15000; }
@@ -267,6 +358,7 @@ static bool otaBegin(size_t size) {
 
 static bool otaWrite(const uint8_t* b, size_t n) {
   if (!g_otaActive) return false;
+  feedLoopWDT();   // a slow upload keeps loop() busy for longer than the watchdog allows
   if (Update.write((uint8_t*)b, n) != n) {
     g_otaError = String("Schreiben fehlgeschlagen: ") + Update.errorString();
     blog("Update: %s", g_otaError.c_str());
@@ -370,7 +462,7 @@ static void httpSetup() {
     else { g_http.send(400, "text/plain; charset=utf-8", g_otaError); if (!liveActive()) radioQuiet(false); }
   }, [] {
     HTTPRaw& raw = g_http.raw();
-    if (raw.status == RAW_START) { if (otaBegin(0)) radioQuiet(true); }  // with Bluetooth on, RAM is too short for a fast upload
+    if (raw.status == RAW_START) { g_http.patient(); radioQuiet(true); otaBegin(0); }  // first free RAM: with Bluetooth on it is too short
     else if (raw.status == RAW_WRITE) otaWrite(raw.buf, raw.currentSize);
     else if (raw.status == RAW_ABORTED) {
       if (g_otaActive) { Update.abort(); g_otaActive = false; g_otaError = "Upload abgebrochen"; blog("Update: abgebrochen"); }
@@ -393,6 +485,16 @@ static void httpSetup() {
     g_http.send(200, "text/plain", String(n));
   });
   g_http.on("/api/log", HTTP_GET, [] { cors(); g_http.send(200, "text/plain; charset=utf-8", blogText()); });
+#ifdef LIVE_DIAG
+  g_http.on("/api/coredump", HTTP_GET, [] {
+    const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, nullptr);
+    if (!p) { g_http.send(404, "text/plain", "-"); return; }
+    g_http.setContentLength(p->size);
+    g_http.send(200, "application/octet-stream", "");
+    uint8_t b[512];
+    for (size_t i = 0; i < p->size; i += sizeof(b)) { esp_partition_read(p, i, b, sizeof(b)); g_http.client().write(b, sizeof(b)); }
+  });
+#endif
   g_http.on("/api/scan", HTTP_GET, [] {
     cors();
     String err, j = wifiScanJson(err);
@@ -573,6 +675,12 @@ void setup() {
   if (g_cfg.bleOn) bleBegin(g_cfg.bleName, midiSend);
   wifiStart();
   if (g_wifiUp) { httpSetup(); liveBegin(midiSend); }
+#ifdef LIVE_DIAG
+  esp_task_wdt_init(90, true);   // the pause experiment blocks loop() for up to 60 s
+#else
+  esp_task_wdt_init(45, true);   // longer than the 20 s an upload may stall
+#endif
+  enableLoopWDT();               // restarts the bridge if loop() hangs
 #if HAS_SERIAL_CONSOLE
   Serial.println("# READY");
 #endif
@@ -597,6 +705,8 @@ void loop() {
   const bool busy = g_txState == 1 || g_otaActive || g_restartAt;
   if (g_wifiUp && !wlanPaused()) { g_http.handleClient(); livePoll(busy); }
   bleLivePoll(busy);
+  wlanWatch(busy);
+  routerWatch(busy);
   rescueCheck();
   if (g_restartAt && (int32_t)(millis() - g_restartAt) >= 0) ESP.restart();
   delay(1);

@@ -8,8 +8,29 @@ static char g_lines[LINES][LEN];
 static int g_next = 0, g_count = 0;
 static SemaphoreHandle_t g_mtx = nullptr;
 
+// The last lines also stay in RTC memory, which survives every restart except a power cut: after a crash or a
+// watchdog restart the new log starts with them.
+static const int KEEP = 16;
+static const uint32_t KEEP_MAGIC = 0xDC192106;
+static RTC_NOINIT_ATTR char g_keep[KEEP][LEN];
+static RTC_NOINIT_ATTR uint32_t g_keepMagic, g_keepNext;
+
 void blogBegin() {
-  if (!g_mtx) g_mtx = xSemaphoreCreateMutex();
+  if (g_mtx) return;
+  g_mtx = xSemaphoreCreateMutex();
+  if (esp_reset_reason() != ESP_RST_POWERON && g_keepMagic == KEEP_MAGIC && g_keepNext < (uint32_t)KEEP) {
+    for (int i = 0; i < KEEP; i++) {
+      char* l = g_keep[(g_keepNext + i) % KEEP];
+      l[LEN - 1] = 0;
+      if (!l[0]) continue;
+      snprintf(g_lines[g_next], LEN, "(vorher) %s", l);
+      g_next = (g_next + 1) % LINES;
+      g_count++;
+    }
+  }
+  memset(g_keep, 0, sizeof(g_keep));
+  g_keepNext = 0;
+  g_keepMagic = KEEP_MAGIC;
 }
 
 void blog(const char* fmt, ...) {
@@ -25,6 +46,8 @@ void blog(const char* fmt, ...) {
   memcpy(g_lines[g_next], msg, LEN);
   g_next = (g_next + 1) % LINES;
   if (g_count < LINES) g_count++;
+  memcpy(g_keep[g_keepNext], msg, LEN);
+  g_keepNext = (g_keepNext + 1) % KEEP;
   xSemaphoreGive(g_mtx);
 }
 
