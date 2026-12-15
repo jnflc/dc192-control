@@ -127,4 +127,6 @@ Beispiel: Gerät 2 mit Pan grob/fein auf Kanal 1/2 und Tilt grob/fein auf 3/4 = 
 | 51 | Auto |
 | 52 | Blackout |
 
+Ein über MIDI gestarteter Chase läuft nur mit Auto (Note 51) von selbst weiter, die Reihenfolge ist egal. Das Tempo bestimmt der Speed-Regler (0,1 s bis 10 min je Schritt): Steht er auf langsam, scheint der Chase zu stehen. Auto und Blackout schalten um, nach dem Einschalten sind Auto aus und Blackout an (geprüft 2026-12-16).
+
 Der MIDI-Kanal ist am Pult einstellbar (1–16).
