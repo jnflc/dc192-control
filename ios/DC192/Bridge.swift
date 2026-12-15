@@ -332,7 +332,7 @@ struct BridgeClient: BridgeTransport {
         return LiveInfo(text: "Live-Modus nicht aktiv (braucht Bridge-Firmware 3.4 und keine verbundene Bluetooth-App).")
     }
 
-    func endLive() async { LiveLink.close() }
+    func endLive() async { await LiveLink.close() }
 
     func midi(_ bytes: [UInt8]) async throws {
         if bytes.count <= 64, let h = base.host {
