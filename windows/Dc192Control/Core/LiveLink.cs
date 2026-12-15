@@ -46,7 +46,7 @@ public sealed class LiveLink : IDisposable
             try
             {
                 var d = (await _udp.ReceiveAsync(_stop.Token)).Buffer;
-                if (d.Length != 6 || d[0] != 'D' || d[1] != 'L' || d[2] != 'A') continue;
+                if (d.Length < 6 || d[0] != 'D' || d[1] != 'L' || d[2] != 'A') continue;
                 Available = true;
                 LowLatency = d[5] != 0;
                 if (_open.TryRemove((ushort)(d[3] | d[4] << 8), out var t)) t.TrySetResult(true);

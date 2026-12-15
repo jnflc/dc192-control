@@ -1,6 +1,7 @@
 #include "live.h"
 #include <WiFi.h>
 #include <lwip/sockets.h>
+#include <esp_wifi.h>
 #include "ble.h"
 #include "blog.h"
 #include "config.h"
@@ -36,11 +37,20 @@ static bool receiveOne(int flags) {
   socklen_t fl = sizeof(from);
   int n = recvfrom(g_sock, d, sizeof(d), flags, (sockaddr*)&from, &fl);
   if (n < 0) return false;
+  uint32_t us = micros();
+#ifdef LIVE_DIAG
+  if (n == 7 && d[0] == 'D' && d[1] == 'L' && d[2] == 'X') {   // experiment: TX power (0.25 dBm)
+    if (d[5]) esp_wifi_set_max_tx_power(d[5]);
+    int8_t pw = 0; uint8_t pr = 0; wifi_ps_type_t ps; esp_wifi_get_max_tx_power(&pw); esp_wifi_get_protocol(WIFI_IF_STA, &pr); esp_wifi_get_ps(&ps);
+    blog("Diag: power %d protocol %d ps %d ch %d bssid %s", pw, pr, (int)ps, (int)WiFi.channel(), WiFi.BSSIDstr().c_str());
+    return true;
+  }
+#endif
   if (n < 5 || n > 69 || d[0] != 'D' || d[1] != 'L' || (d[2] != 'K' && d[2] != 'M')) return true;
   if (d[2] == 'M' && n > 5 && firstTime(from.sin_addr.s_addr, from.sin_port, d[3] | (d[4] << 8))) g_midiOut(d + 5, n - 5);
   g_lastMs = millis();
   g_wanted = true;
-  uint8_t a[6] = {'D', 'L', 'A', d[3], d[4], (uint8_t)(g_live ? 1 : 0)};
+  uint8_t a[10] = {'D', 'L', 'A', d[3], d[4], (uint8_t)(g_live ? 1 : 0), (uint8_t)us, (uint8_t)(us >> 8), (uint8_t)(us >> 16), (uint8_t)(us >> 24)};
   sendto(g_sock, a, sizeof(a), 0, (sockaddr*)&from, fl);
   return true;
 }

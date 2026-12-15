@@ -8,7 +8,7 @@
 // sleep is off; 60 s after the last packet everything goes back to normal. A connected Bluetooth app has priority.
 //
 // Datagram (port 1920): 'D' 'L' type seqLo seqHi [MIDI bytes]   type: 'K' keep-alive, 'M' MIDI
-// Reply:                'D' 'L' 'A'  seqLo seqHi live(0/1)
+// Reply:                'D' 'L' 'A'  seqLo seqHi live(0/1) [arrival time, micros(), 4 bytes LSB first]
 // Senders repeat a datagram until it is acknowledged; repeated MIDI datagrams are acknowledged but played once.
 static const uint16_t LIVE_PORT = 1920;
 

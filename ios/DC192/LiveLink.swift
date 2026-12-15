@@ -46,7 +46,7 @@ final class LiveLink {
         connection.receiveMessage { [weak self] data, _, _, error in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if let d = data.map({ [UInt8]($0) }), d.count == 6, d[0] == 0x44, d[1] == 0x4C, d[2] == 0x41 {
+                if let d = data.map({ [UInt8]($0) }), d.count >= 6, d[0] == 0x44, d[1] == 0x4C, d[2] == 0x41 {
                     self.available = true
                     self.lowLatency = d[5] != 0
                     self.acked.insert(UInt16(d[3]) | UInt16(d[4]) << 8)
