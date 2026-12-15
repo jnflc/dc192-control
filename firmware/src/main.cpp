@@ -24,7 +24,7 @@
 #include <lwip/tcpip.h>
 #include <Update.h>
 
-#define FW_VERSION "3.5.1"
+#define FW_VERSION "3.6.0"
 // Marker the apps search for in a firmware file to show its version and board before updating.
 static const char FW_TAG[] = "DC192-FW:" FW_VERSION ":" BOARD_KEY ";";
 
@@ -39,6 +39,10 @@ class HttpServer : public WebServer {
  public:
   using WebServer::WebServer;
   void patient() { _currentClient.setTimeout(20); }
+  // It also reads whole buffers only, so the last, shorter piece always takes the full timeout: keep that one short.
+  void lastPiece() {
+    if (_clientContentLength - (int)_currentRaw->totalSize < HTTP_RAW_BUFLEN) _currentClient.setTimeout(1);
+  }
 };
 static HttpServer g_http(80);
 static bool g_wifiUp = false;
@@ -413,21 +417,23 @@ static void httpSetup() {
   g_http.on("/api/status", HTTP_GET, [] { cors(); g_http.send(200, "application/json", statusJson()); });
   g_http.on("/api/image", HTTP_GET, [] {
     cors();
+    if (!g_imgValid) { g_http.send(404, "text/plain", "Die Bridge hat noch kein Abbild"); return; }
     g_http.sendHeader("Content-Disposition", "attachment; filename=dc192.bin");
     g_http.send_P(200, "application/octet-stream", (const char*)g_img, IMG_SIZE);
   });
   g_http.on("/api/image", HTTP_PUT, [] {
     cors();
-    if (g_uploadOk) { g_imgValid = true; g_http.send(200, "text/plain", "OK"); }
+    if (g_uploadOk && imgCommit()) g_http.send(200, "text/plain", "OK");
     else g_http.send(400, "text/plain", "Abbild muss genau 65536 Byte haben");
   }, [] {
     HTTPRaw& raw = g_http.raw();
-    if (raw.status == RAW_START) { g_upload = 0; g_uploadOk = false; }
+    if (raw.status == RAW_START) { g_http.patient(); g_upload = 0; g_uploadOk = g_txState != 1; if (g_uploadOk) linkResetReceive(); }
     else if (raw.status == RAW_WRITE) {
       size_t n = raw.currentSize;
-      if (g_upload + n <= IMG_SIZE && g_txState != 1) memcpy(g_img + g_upload, raw.buf, n);
+      g_http.lastPiece();
+      g_uploadOk = g_uploadOk && g_upload + n <= IMG_SIZE && imgWrite(g_upload, raw.buf, n);
       g_upload += n;
-    } else if (raw.status == RAW_END) g_uploadOk = (g_upload == IMG_SIZE && g_txState != 1);
+    } else if (raw.status == RAW_END) g_uploadOk = g_uploadOk && g_upload == IMG_SIZE;
   });
   g_http.on("/api/update", HTTP_POST, [] {
     cors();
@@ -436,7 +442,7 @@ static void httpSetup() {
   }, [] {
     HTTPRaw& raw = g_http.raw();
     if (raw.status == RAW_START) { g_http.patient(); radioQuiet(true); otaBegin(0); }  // first free RAM: with Bluetooth on it is too short
-    else if (raw.status == RAW_WRITE) otaWrite(raw.buf, raw.currentSize);
+    else if (raw.status == RAW_WRITE) { g_http.lastPiece(); otaWrite(raw.buf, raw.currentSize); }
     else if (raw.status == RAW_ABORTED) {
       if (g_otaActive) { Update.abort(); g_otaActive = false; g_otaError = "Upload abgebrochen"; blog("Update: abgebrochen"); }
       if (!liveActive()) radioQuiet(false);
@@ -447,7 +453,7 @@ static void httpSetup() {
     cors();
     uint32_t gap = g_http.hasArg("gap") ? g_http.arg("gap").toInt() : g_cfg.txGap;
     if (linkStartSend(gap)) g_http.send(200, "text/plain", "OK");
-    else g_http.send(409, "text/plain", "Senden läuft bereits");
+    else g_http.send(409, "text/plain", g_imgValid ? "Senden läuft bereits" : "Die Bridge hat noch kein Abbild");
   });
   g_http.on("/api/abort", HTTP_POST, [] { cors(); linkAbortSend(); g_http.send(200, "text/plain", "OK"); });
   g_http.on("/api/midi", HTTP_POST, [] {
@@ -504,6 +510,7 @@ static void httpSetup() {
 static void dumpImage(Print& out) {
   static const char* hx = "0123456789ABCDEF";
   char line[8 + IMG_PACKET * 2 + 1];
+  if (!g_imgValid) { out.println("# ERR kein Abbild"); return; }
   out.println("# IMG BEGIN");
   for (uint32_t a = 0; a < IMG_SIZE; a += IMG_PACKET) {
     int k = 0;
@@ -544,8 +551,11 @@ static void handleLine(String s, Print& out) {
       out.println("# ERR put");
       return;
     }
-    memcpy(g_img + a, b, IMG_PACKET);
-    if (a == IMG_SIZE - IMG_PACKET) g_imgValid = true;
+    static uint32_t next = 0;   // the apps send the packets in order
+    if (a == 0) { linkResetReceive(); next = 0; }
+    if (a > next || !imgWrite(a, b, IMG_PACKET)) { out.println("# ERR put"); return; }
+    next = a + IMG_PACKET;
+    if (next == IMG_SIZE && !imgCommit()) { out.println("# ERR put"); return; }
     out.printf("# OK %04X\n", (unsigned)a);
   } else if (s.startsWith("SEND")) {
     uint32_t gap = s.length() > 5 ? s.substring(5).toInt() : g_cfg.txGap;

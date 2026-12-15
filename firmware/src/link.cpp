@@ -19,12 +19,11 @@ static const int PIN_DM = PIN_USB_DM;
 static const int PIN_DP = PIN_USB_DP;
 static const uart_port_t LINK = UART_NUM_1;
 
-uint8_t* g_img = nullptr;                 // 64 KiB memory image (PSRAM)
 static uint8_t g_have[IMG_PACKETS / 8];   // which packets were received since the last reset
 volatile uint16_t g_rxPackets = 0;
 volatile bool g_rxComplete = false;
 volatile uint32_t g_rxLastMs = 0;
-volatile bool g_imgValid = false;
+static bool g_rxDone = false;             // the last transfer was complete, the next packet starts a new one
 volatile int g_txState = 0;               // 0 idle, 1 sending, 2 done, 3 aborted
 volatile uint16_t g_txPos = 0;
 static volatile bool g_txAbort = false;
@@ -68,13 +67,7 @@ void linkSetEventHandler(LinkEventFn fn) { g_evt = fn; }
 static void emit(const char* ev, int a, int b) { if (g_evt) g_evt(ev, a, b); }
 
 void linkBegin(uint32_t baud) {
-#if HAS_PSRAM_IMAGE
-  g_img = (uint8_t*)ps_malloc(IMG_SIZE);
-  if (!g_img) g_img = (uint8_t*)malloc(IMG_SIZE);
-#else
-  g_img = (uint8_t*)malloc(IMG_SIZE);
-#endif
-  memset(g_img, 0xFF, IMG_SIZE);
+  imgBegin();
   releaseUsbPads();
   uart_config_t cfg = {};
   cfg.baud_rate = (int)baud;
@@ -83,12 +76,14 @@ void linkBegin(uint32_t baud) {
   cfg.stop_bits = UART_STOP_BITS_1;
   cfg.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
   cfg.source_clk = UART_SCLK_APB;
-  uart_driver_install(LINK, 32768, 8192, 0, nullptr, 0);
+  uart_driver_install(LINK, 32768, 1024, 0, nullptr, 0);
   uart_param_config(LINK, &cfg);
   pinsListen();
 }
 
 void linkResetReceive() {
+  imgNew();
+  g_rxDone = false;
   memset(g_have, 0, sizeof(g_have));
   g_rxPackets = 0;
   g_rxComplete = false;
@@ -117,7 +112,12 @@ static void handlePacket() {
     if ((h | l) < 0) return;
     buf[i] = (h << 4) | l;
   }
-  memcpy(g_img + addr, buf, IMG_PACKET);
+  if (g_rxDone) { g_rxDone = false; memset(g_have, 0, sizeof(g_have)); g_rxPackets = 0; g_rxComplete = false; }
+  if (!imgWrite(addr, buf, IMG_PACKET)) {
+    // Other data than in an unfinished transfer before: start over. Erasing costs some packets, so the user must repeat it.
+    linkResetReceive();
+    if (!imgWrite(addr, buf, IMG_PACKET)) return;
+  }
   int idx = addr / IMG_PACKET;
   if (!(g_have[idx >> 3] & (1 << (idx & 7)))) { g_have[idx >> 3] |= 1 << (idx & 7); g_rxPackets++; }
   if ((g_rxPackets & 31) == 0 || idx == IMG_PACKETS - 1) emit("rx", g_rxPackets, idx);
@@ -135,8 +135,7 @@ static void feed(char c) {
     return;
   }
   if (g_pkN == 16 && memcmp(g_pk + 8, "A5A5A5A5", 8) == 0) {
-    g_rxComplete = (g_rxPackets == IMG_PACKETS);
-    if (g_rxComplete) g_imgValid = true;
+    if (!g_rxDone) g_rxComplete = g_rxDone = g_rxPackets == IMG_PACKETS && imgCommit();
     emit("rxend", g_rxPackets, g_rxComplete);
     g_pkN = 0;
     return;
@@ -158,6 +157,7 @@ void linkPoll() {
     g_rxLastMs = millis();
     avail -= n;
   }
+  if (millis() - g_rxLastMs > 1000) imgIdle();
 }
 
 // ---------- send ----------
@@ -194,7 +194,7 @@ static void sendTask(void*) {
 }
 
 bool linkStartSend(uint32_t gapMs) {
-  if (g_txState == 1) return false;
+  if (g_txState == 1 || !g_imgValid) return false;
   g_txGapMs = gapMs;
   g_txAbort = false;
   g_txPos = 0;
