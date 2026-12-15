@@ -19,7 +19,7 @@ public sealed record BleDeviceInfo(ulong Address, string Name, short Rssi)
 }
 
 /// <summary>Bridge over Bluetooth LE: the same line protocol as USB, carried by two GATT characteristics.</summary>
-public sealed class BleBridge : LineBridge
+public sealed class BleBridge : LineBridge, IBridge   // IBridge again: KeepLiveAsync/EndLiveAsync replace its defaults
 {
     public static readonly Guid ServiceUuid = Guid.Parse("0d1c0001-8b8e-4f6a-9c2b-3f1d2c192000");
     private static readonly Guid RxUuid = Guid.Parse("0d1c0002-8b8e-4f6a-9c2b-3f1d2c192000");
@@ -161,6 +161,33 @@ public sealed class BleBridge : LineBridge
         }
         finally { _write.Release(); }
     }
+
+    private int _rttMs;
+
+    /// <summary>Live mode over Bluetooth (firmware 3.5+, see firmware/src/live.h): short interval, WLAN of the bridge paused.</summary>
+    public async Task<LiveInfo> KeepLiveAsync(CancellationToken ct = default)
+    {
+        var (reply, ms) = await Locked(async () =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var r = await CommandAsync($"LIVE 6 {_rttMs}", l => l.StartsWith("# OK live") || l.StartsWith("# ERR unknown"), 2000, ct);
+            return (r, (int)Math.Ceiling(sw.Elapsed.TotalMilliseconds));
+        }, ct);
+        var p = reply.Split(' ');
+        if (p.Length < 5 || !int.TryParse(p[3], out int state) || !int.TryParse(p[4], out int us))
+            return new LiveInfo(false, "Bluetooth ohne Live-Modus (braucht Bridge-Firmware 3.5).", 5000);
+        _rttMs = ms;
+        string t = $"Takt {us / 1000.0:0.##} ms, Antwort nach {ms} ms";
+        return state switch
+        {
+            1 => new LiveInfo(true, $"Live-Modus über Bluetooth aktiv: {t}. WLAN der Bridge pausiert.", 1000),
+            2 => new LiveInfo(true, $"Live-Modus über Bluetooth: {t}. WLAN bleibt an, solange es eine andere App benutzt.", 1000),
+            _ => new LiveInfo(false, "Live-Modus nicht aktiv.", 1000),
+        };
+    }
+
+    public Task EndLiveAsync()
+        => Locked(() => CommandAsync("LIVE 0", l => l.StartsWith("# OK live") || l.StartsWith("# ERR unknown"), 1000, default), default);
 
     public override void Dispose()
     {

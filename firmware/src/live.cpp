@@ -7,6 +7,7 @@
 #include "config.h"
 
 static const uint32_t LIVE_HOLD_MS = 60000;
+static const uint32_t BLE_LIVE_HOLD_MS = 15000;
 
 // Memory is short while WLAN and Bluetooth both run, so the socket is polled from loop() in normal operation and gets
 // its own task only in live mode, when Bluetooth has released its memory.
@@ -42,6 +43,7 @@ static bool receiveOne(int flags) {
   if (n == 7 && d[0] == 'D' && d[1] == 'L' && d[2] == 'X') {   // experiment: TX power (0.25 dBm)
     if (d[5]) esp_wifi_set_max_tx_power(d[5]);
     int8_t pw = 0; uint8_t pr = 0; wifi_ps_type_t ps; esp_wifi_get_max_tx_power(&pw); esp_wifi_get_protocol(WIFI_IF_STA, &pr); esp_wifi_get_ps(&ps);
+    if (d[6]) { wlanPause(true); delay(d[6] * 1000); wlanPause(false); }   // WLAN off for some seconds, as in Bluetooth live mode
     blog("Diag: power %d protocol %d ps %d ch %d bssid %s", pw, pr, (int)ps, (int)WiFi.channel(), WiFi.BSSIDstr().c_str());
     return true;
   }
@@ -109,3 +111,42 @@ void livePoll(bool busy) {
 }
 
 bool liveActive() { return g_live; }
+
+// ---------- live mode over Bluetooth ----------
+static bool g_bleLive = false;
+static bool g_wlanPaused = false;
+static uint32_t g_bleLiveMs = 0;
+static uint32_t g_rttN = 0, g_rttSum = 0, g_rttMax = 0;
+
+bool wlanPaused() { return g_wlanPaused; }
+
+int bleLiveKeep(uint16_t units, uint32_t rttMs) {
+  if (!bleConnected()) return 0;
+  units = constrain(units, (uint16_t)6, (uint16_t)24);
+  if (!g_bleLive) {
+    g_bleLive = true;
+    g_rttN = g_rttSum = g_rttMax = 0;
+    blog("Bluetooth-Live: an (Takt %u us)", (unsigned)bleInterval() * 1250);
+    if (bleInterval() != units) bleRequestInterval(units);
+  } else if (rttMs) {
+    g_rttN++;
+    g_rttSum += rttMs;
+    if (rttMs > g_rttMax) g_rttMax = rttMs;
+  }
+  g_bleLiveMs = millis();
+  return g_wlanPaused || !g_cfg.wifiOn ? 1 : 2;
+}
+
+void bleLiveEnd() {
+  if (!g_bleLive) return;
+  g_bleLive = false;
+  blog("Bluetooth-Live: aus (%u Messungen, Antwort im Mittel %u ms, laengste %u ms, Takt %u us)", (unsigned)g_rttN,
+       (unsigned)(g_rttN ? g_rttSum / g_rttN : 0), (unsigned)g_rttMax, (unsigned)bleInterval() * 1250);
+  if (g_wlanPaused) { g_wlanPaused = false; wlanPause(false); }
+}
+
+void bleLivePoll(bool busy) {
+  if (!g_bleLive) return;
+  if (!bleConnected() || millis() - g_bleLiveMs > BLE_LIVE_HOLD_MS) { bleLiveEnd(); return; }
+  if (!g_wlanPaused && g_cfg.wifiOn && !busy && !g_live && !wlanInUse()) { g_wlanPaused = true; wlanPause(true); }
+}

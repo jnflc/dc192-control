@@ -17,6 +17,9 @@ void bleBegin(const String& name, BleMidiFn midi);
 void bleEnd();
 void bleStart();
 bool bleConnected();
+// Connection interval in units of 1.25 ms: how often the radios meet, which sets the delay. 0 = not connected.
+uint16_t bleInterval();
+void bleRequestInterval(uint16_t units);
 // Next complete command line received over BLE (without '\n'); false if none.
 bool bleReadLine(String& line);
 

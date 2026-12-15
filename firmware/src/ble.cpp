@@ -12,6 +12,7 @@ static NimBLECharacteristic* g_tx = nullptr;
 static volatile bool g_conn = false;
 static volatile uint16_t g_connHandle = 0xFFFF;
 static volatile uint16_t g_mtu = 23;
+static volatile uint16_t g_interval = 0;
 static BleMidiFn g_midi = nullptr;
 static String g_name;
 
@@ -24,16 +25,19 @@ class ServerCb : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* s, NimBLEConnInfo& ci) override {
     g_connHandle = ci.getConnHandle();
     g_mtu = 23;
+    g_interval = ci.getConnInterval();
     g_conn = true;
     s->updateConnParams(ci.getConnHandle(), 6, 12, 0, 300);  // 7.5-15 ms interval for throughput
   }
   void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
     g_conn = false;
+    g_interval = 0;
     g_connHandle = 0xFFFF;
     portENTER_CRITICAL(&g_mux); g_in = ""; portEXIT_CRITICAL(&g_mux);
     NimBLEDevice::startAdvertising();
   }
   void onMTUChange(uint16_t mtu, NimBLEConnInfo&) override { g_mtu = mtu; }
+  void onConnParamsUpdate(NimBLEConnInfo& ci) override { g_interval = ci.getConnInterval(); }
 };
 
 class RxCb : public NimBLECharacteristicCallbacks {
@@ -76,6 +80,7 @@ void bleBegin(const String& name, BleMidiFn midi) {
 void bleEnd() {
   g_tx = nullptr;
   g_conn = false;
+  g_interval = 0;
   g_outN = 0;
   NimBLEDevice::deinit(true);
 }
@@ -116,6 +121,10 @@ void bleStart() {
 }
 
 bool bleConnected() { return g_conn; }
+uint16_t bleInterval() { return g_interval; }
+void bleRequestInterval(uint16_t units) {
+  if (g_conn) NimBLEDevice::getServer()->updateConnParams(g_connHandle, units, units, 0, 300);
+}
 
 bool bleReadLine(String& line) {
   bool ok = false;

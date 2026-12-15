@@ -17,9 +17,10 @@
 #include "live.h"
 #include "blog.h"
 #include <esp_system.h>
+#include <esp_wifi.h>
 #include <Update.h>
 
-#define FW_VERSION "3.4.0"
+#define FW_VERSION "3.5.0"
 // Marker the apps search for in a firmware file to show its version and board before updating.
 static const char FW_TAG[] = "DC192-FW:" FW_VERSION ":" BOARD_KEY ";";
 
@@ -31,6 +32,7 @@ static HardwareSerial& MIDI_UART = Serial;   // UART0, routed to the MIDI pin
 
 static WebServer g_http(80);
 static bool g_wifiUp = false;
+static uint32_t g_wlanUseMs = 0;          // last request of an app over WLAN (0 = none yet)
 static bool g_apMode = false;
 static size_t g_upload = 0;
 static bool g_uploadOk = false;
@@ -136,8 +138,8 @@ static String statusJson() {
   s += ",\"tx_state\":" + String(g_txState);
   s += ",\"tx_pos\":" + String(g_txPos);
   s += ",\"tx_total\":" + String(IMG_PACKETS + 1);
-  bool sta = g_wifiUp && WiFi.status() == WL_CONNECTED;
-  s += ",\"wifi\":\"" + String(!g_wifiUp ? "off" : sta ? "sta" : g_apMode ? "ap" : "connecting") + "\"";
+  bool sta = g_wifiUp && !wlanPaused() && WiFi.status() == WL_CONNECTED;
+  s += ",\"wifi\":\"" + String(wlanPaused() ? "paused" : !g_wifiUp ? "off" : sta ? "sta" : g_apMode ? "ap" : "connecting") + "\"";
   s += ",\"ip\":\"" + String(!g_wifiUp ? "" : sta ? WiFi.localIP().toString() : g_apMode ? WiFi.softAPIP().toString() : "") + "\"";
   s += ",\"ssid\":\"" + jsonEsc(sta || !g_apMode ? g_cfg.ssid : g_cfg.apSsid) + "\"";
   s += ",\"ap_ip\":\"" + String(g_wifiUp && g_apMode ? WiFi.softAPIP().toString() : "") + "\"";
@@ -208,10 +210,24 @@ static void wifiStart() {
 #endif
 }
 
+// Stops the radio but keeps driver memory and settings: with Bluetooth running, RAM is too short to set WLAN up again.
+void wlanPause(bool on) {
+  if (!g_wifiUp) return;
+  if (on) { blog("WLAN: pausiert (Bluetooth-Live)"); WiFi.setAutoReconnect(false); esp_wifi_stop(); return; }
+  esp_err_t e = esp_wifi_start();
+  WiFi.setAutoReconnect(true);
+  if (e == ESP_OK && g_cfg.ssid.length()) e = esp_wifi_connect();
+  blog("WLAN: wieder an%s", e == ESP_OK ? "" : " - FEHLER, Neustart");
+  if (e != ESP_OK) scheduleRestart(500);
+}
+
+bool wlanInUse() { return g_wlanUseMs && millis() - g_wlanUseMs < 15000; }
+
 // Networks in range as JSON (strongest first, one entry per name); "" if WLAN is off or busy.
 static String wifiScanJson(String& err) {
   if (!g_wifiUp) { err = "WLAN der Bridge ist aus"; return ""; }
   if (g_txState == 1) { err = "Bridge sendet gerade an das Pult"; return ""; }
+  bleLiveEnd();
   blog("WLAN: suche Netze");
   int n = WiFi.scanNetworks(false, false);
   if (n < 0) { err = "Suche fehlgeschlagen"; return ""; }
@@ -315,6 +331,7 @@ st();cfg();lg();setInterval(st,2000)
 </script></body></html>)HTML";
 
 static void cors() {
+  g_wlanUseMs = millis() | 1;
   g_http.sendHeader("Access-Control-Allow-Origin", "*");
   g_http.sendHeader("Access-Control-Allow-Methods", "GET,POST,PUT,OPTIONS");
   g_http.sendHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -476,9 +493,16 @@ static void handleLine(String s, Print& out) {
     cfgSet("ssid", t < 0 ? a : a.substring(0, t));
     cfgSet("pass", t < 0 ? "" : a.substring(t + 1));
     out.println("# OK wifi");
+    bleLiveEnd();
     if (g_cfg.wifiOn) wifiStart();
-  } else if (s == "WIFIOFF") { cfgSet("ssid", ""); cfgSet("pass", ""); out.println("# OK wifioff"); if (g_cfg.wifiOn) wifiStart(); }
-  else if (s.startsWith("MIDI ")) {
+  } else if (s == "WIFIOFF") { cfgSet("ssid", ""); cfgSet("pass", ""); out.println("# OK wifioff"); bleLiveEnd(); if (g_cfg.wifiOn) wifiStart(); }
+  else if (s.startsWith("LIVE ")) {  // LIVE <interval> <rtt>: keep live mode over Bluetooth, LIVE 0: end (see live.h)
+    int units = 0, rtt = 0;
+    sscanf(s.c_str() + 5, "%d %d", &units, &rtt);
+    if (units <= 0) bleLiveEnd();
+    int st = units > 0 && &out == &g_bleOut ? bleLiveKeep(units, rtt > 0 ? rtt : 0) : 0;
+    out.printf("# OK live %d %u\n", st, (unsigned)bleInterval() * 1250);
+  } else if (s.startsWith("MIDI ")) {
     uint8_t b[256];
     size_t n = parseHex(s.substring(5), b, sizeof(b));
     midiSend(b, n);
@@ -570,7 +594,9 @@ void loop() {
     while (bleReadLine(l)) { handleLine(l, g_bleOut); g_bleOut.flush(); }
   }
   linkPoll();
-  if (g_wifiUp) { g_http.handleClient(); livePoll(g_txState == 1 || g_otaActive || g_restartAt); }
+  const bool busy = g_txState == 1 || g_otaActive || g_restartAt;
+  if (g_wifiUp && !wlanPaused()) { g_http.handleClient(); livePoll(busy); }
+  bleLivePoll(busy);
   rescueCheck();
   if (g_restartAt && (int32_t)(millis() - g_restartAt) >= 0) ESP.restart();
   delay(1);

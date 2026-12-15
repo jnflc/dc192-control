@@ -49,6 +49,7 @@ struct BridgeStatus: Decodable {
         case "ap": return "eigenes Netz \(ssid) (\(ip))"
         case "sta": return "\(ssid) (\(ip)\(host.map { ", \($0).local" } ?? "")\(rssi.map { $0 != 0 ? ", \($0) dBm" : "" } ?? ""))"
         case "connecting": return "verbinde mit \(ssid) …"
+        case "paused": return "pausiert (Live-Modus über Bluetooth)"
         default: return "\(wifi) \(ssid) \(ip)"
         }
     }
@@ -103,6 +104,13 @@ enum BridgeError: LocalizedError {
     }
 }
 
+/// State of the low-latency mode, a text for the user and when to call keepLive() again.
+struct LiveInfo {
+    var active = false
+    var text = ""
+    var next = 1.0
+}
+
 /// Connection to the bridge, over WLAN (HTTP) or Bluetooth LE (line protocol).
 protocol BridgeTransport {
     func status() async throws -> BridgeStatus
@@ -114,7 +122,9 @@ protocol BridgeTransport {
     func abort() async throws
     func midi(_ bytes: [UInt8]) async throws
     /// Call every few seconds while the live page is open: holds the low-latency mode (WLAN, firmware 3.4+). True while active.
-    func keepLive() async -> Bool
+    func keepLive() async -> LiveInfo
+    /// The live page was left.
+    func endLive() async
     func getConfig() async throws -> BridgeConfig
     /// Stores settings; throws `.rejected` with the bridge's messages.
     func setConfig(_ values: [(String, String)]) async throws
@@ -314,10 +324,15 @@ struct BridgeClient: BridgeTransport {
 
     func abort() async throws { _ = try await request("api/abort", method: "POST") }
 
-    func keepLive() async -> Bool {
-        guard let h = base.host else { return false }
-        return (try? await LiveLink.link(host: h).keepAlive()) ?? false
+    func keepLive() async -> LiveInfo {
+        guard let h = base.host else { return LiveInfo() }
+        if (try? await LiveLink.link(host: h).keepAlive()) ?? false {
+            return LiveInfo(active: true, text: "Live-Modus aktiv: kurze Verzögerung, Bluetooth der Bridge pausiert.", next: 5)
+        }
+        return LiveInfo(text: "Live-Modus nicht aktiv (braucht Bridge-Firmware 3.4 und keine verbundene Bluetooth-App).")
     }
+
+    func endLive() async { LiveLink.close() }
 
     func midi(_ bytes: [UInt8]) async throws {
         if bytes.count <= 64, let h = base.host {
