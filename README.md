@@ -77,9 +77,9 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | Windows-App | Szenen-Editor mit echten Pult-Daten, USB-Verbindung, alle Seiten geprüft |
 | iOS-App | baut in GitHub Actions, nicht auf einem Gerät getestet |
 | MIDI-Ausgang (App → Pult) | nicht getestet |
-| Chase-Format | entschlüsselt per Differenz-Experiment am Pult; Editor Windows geprüft (Bytes identisch zum Pult-Format), iOS nur gebaut, Senden eines bearbeiteten Chase ans Pult noch nicht getestet |
+| Chase-Format | entschlüsselt per Differenz-Experiment am Pult; Editor Windows geprüft (Bytes identisch zum Pult-Format), iOS nur gebaut, bearbeiteter Chase ans Pult gesendet und dort abgespielt (2026-12-15) |
 | Fade/Speed | werden nicht gespeichert (reine Live-Fader) |
-| Einstellungsblock 0x0100 | noch nicht entschlüsselt |
+| Einstellungsblock 0x0100 | entschlüsselt am Pult (MIDI-Kanal, Fade-Modus, Joystick-Zuordnung), siehe docs/PROTOCOL.md |
 | Pult lesen/schreiben mit Firmware v2 | **am Pult bestätigt** (Rückmeldung 2026-12-06) |
 | Firmware v3 (ESP32-C3) | baut für C3 und S3; auf den C3 geflasht, startet (USB-Pins werden freigegeben). Bluetooth/WLAN am C3 noch nicht getestet – der Entwicklungs-PC hat weder Bluetooth noch WLAN |
 | Windows: Bluetooth-Verbindung | gebaut; Suche meldet fehlendes Bluetooth sauber; Verbindung mit echter Bridge noch nicht getestet |

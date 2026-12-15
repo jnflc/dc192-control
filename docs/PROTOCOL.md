@@ -59,7 +59,7 @@ Quelle: ADJ-Installationspaket `dmxoperator192_setup_rev1.zip` (Programm `Operat
 | Adresse | Inhalt |
 |---|---|
 | `0x0000–0x00FF` | `FF` |
-| `0x0100` | Kopf `AA 55 AA 55 00 00 00 01`, dann `00`; bei `0x01C6` `99 66` |
+| `0x0100` | **Einstellungen**, siehe 2.2 |
 | `0x0200 + n·0x100` | **Chase n** (n = 0…11): `N`, N Step-Bytes, `~N` (Komplement von N), `99 66`. Rest des Blocks: Altdaten, bedeutungslos |
 | `0x0E00 + s·0x100` | **Szene s** = Bank·8 + Szene (s = 0…239) |
 
@@ -76,7 +76,32 @@ Nie belegte Szenen enthalten Werksmüll ohne Marken (z. B. `FF FF FF F9 FF FF FF
 
 Der Speicher verhält sich wie ein 24C512-EEPROM (64 KiB, 128-Byte-Seiten = Paketgröße).
 
-### 2.2 Offen
+### 2.2 Einstellungsblock (`0x0100`)
+
+Bestätigt am Pult durch Vergleich mehrerer Abbilder (2026-12-15/16).
+
+| Offset | Inhalt |
+|---|---|
+| `0x0100` | `AA 55 AA 55`: Kopfmarke |
+| `0x0104` | MIDI-Kanal, ab 0 gezählt (`00` = Kanal 1, `0F` = Kanal 16) |
+| `0x0105` | Fade-Modus: `00` = ALL (Fader wirkt auf alle Kanäle), `FF` = ONLY (nur Pan/Tilt) |
+| `0x0106 + f·8` | Joystick-Zuordnung für Gerät f (0…11), 8 Byte, siehe unten |
+| `0x0166 … 0x01C5` | bisher immer `00` |
+| `0x01C6` | `99 66`: Endmarke |
+| `0x01C8 … 0x01FF` | Füllwerte, bisher immer gleich |
+
+Jedes Byte der Joystick-Zuordnung enthält die Kanalnummer im Gerät (ab 1), `00` = nicht zugeordnet:
+
+| Byte | Funktion | Anzeige am Pult |
+|---|---|---|
+| 0 / 1 | Pan fein / grob | PL / PH |
+| 2 / 3 | Pan fein / grob, umgekehrt | PL / PH mit REVERSE |
+| 4 / 5 | Tilt fein / grob | TL / TH |
+| 6 / 7 | Tilt fein / grob, umgekehrt | TL / TH mit REVERSE |
+
+Beispiel: Gerät 2 mit Pan grob/fein auf Kanal 1/2 und Tilt grob/fein auf 3/4 = `02 01 00 00 04 03 00 00`. Die Bytes 2 und 6 sind aus dem Muster abgeleitet, nicht einzeln getestet, ebenso Kanalnummern über 8.
+
+### 2.3 Chases
 
 - Chase-Format (bestätigt 2026-12-06 durch Differenz-Experiment am Pult):
   - Block: `N` (Anzahl Steps, 0 = leer), dann N Bytes, dann `~N` (0xFF − N), dann `99 66`. Danach können alte Bytes eines früher längeren Chase stehen.
@@ -84,8 +109,6 @@ Der Speicher verhält sich wie ein 24C512-EEPROM (64 KiB, 128-Byte-Seiten = Pake
   - Die Steps verweisen auf Szenen, sie enthalten keine Kanalwerte. Eine ganze Bank aufnehmen ([Music/Bkc]+[Midi/Rec]) legt 8 Steps an, auch für leere Szenen.
   - Beispiel Chase 2: `03 40 81 40 FC 99 66` = B1S3, B2S5, B1S3.
 - Fade und Speed sind reine Live-Fader und werden nicht gespeichert.
-- Fade-/Speed-Einstellungen und Gerätezuordnung: noch nicht lokalisiert.
-- Nächster Schritt: ein Differenz-Experiment. Am Pult eine bekannte Änderung machen, neu auslesen und mit `captures/dump_2026-12-06.bin` vergleichen.
 
 ## 3. Hintere Buchse USB-B: USB-MIDI (CH345)
 
