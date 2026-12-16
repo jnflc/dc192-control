@@ -46,3 +46,24 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
+  DC192UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: DC192
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.dc192.control.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_OBJC_BRIDGING_HEADER: UITests/Touches.h
+        TARGETED_DEVICE_FAMILY: "1,2"
+schemes:
+  DC192:
+    build:
+      targets:
+        DC192: all
+        DC192UITests: [test]
+    test:
+      targets: [DC192UITests]

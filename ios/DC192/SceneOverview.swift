@@ -172,16 +172,25 @@ struct SceneOverview: View {
     @State private var selection: Set<Int> = []
     /// Scenes were copied; the next tap says where they go.
     @State private var placing = false
+    @State private var drag: DragSelection?
 
+    private var grid: OverviewGrid { OverviewGrid(regular: sizeClass == .regular) }
     private var recorded: [Int] { (0..<Dc192Image.sceneCount).filter { state.image.isRecorded($0) } }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: sizeClass == .regular ? 8 : 14) {
+                LazyVStack(alignment: .leading, spacing: grid.rowGap) {
                     ForEach(0..<Dc192Image.banks, id: \.self) { bankRow($0).id($0) }
                 }
-                .padding()
+                .padding(OverviewGrid.padding)
+                .background(TwoFingerDrag(enabled: !placing) { p, size in
+                    drag = DragSelection(start: grid.scene(at: p, in: size), before: selection)
+                    selecting = true
+                } moved: { p, size in
+                    guard let new = drag?.selection(to: grid.scene(at: p, in: size)), new != selection else { return }
+                    selection = new
+                })
             }
             .onAppear {
                 proxy.scrollTo(state.bank, anchor: .center)
@@ -204,14 +213,14 @@ struct SceneOverview: View {
     @ViewBuilder private func bankRow(_ b: Int) -> some View {
         let scenes = (0..<Dc192Image.scenesPerBank).map { Dc192Image.sceneIndex(bank: b, scene: $0) }
         if sizeClass == .regular {
-            HStack(spacing: 8) {
-                bankLabel(b, scenes).frame(width: 110, alignment: .leading)
+            HStack(spacing: grid.tileGap) {
+                bankLabel(b, scenes).frame(width: OverviewGrid.labelWidth, alignment: .leading)
                 tiles(scenes)
             }
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 bankLabel(b, scenes)
-                HStack(spacing: 5) { tiles(scenes) }
+                HStack(spacing: grid.tileGap) { tiles(scenes) }
             }
         }
     }
@@ -226,6 +235,7 @@ struct SceneOverview: View {
             .accessibilityHint("Wählt alle 8 Szenen der Bank aus")
         } else {
             Text("Bank \(b + 1)").font(.headline).foregroundStyle(scenes.contains { state.image.isRecorded($0) } ? .primary : .secondary)
+                .frame(minHeight: 32)   // as high as the button above: nothing may move when selecting starts
         }
     }
 
@@ -258,7 +268,7 @@ struct SceneOverview: View {
                 else { Button("Keine") { selection = [] }.buttonStyle(.bordered) }
                 Button("Fertig") { finish() }.buttonStyle(.bordered)
             } else {
-                Text("Antippen öffnet eine Szene.").foregroundStyle(.secondary)
+                Text(sizeClass == .regular ? "Antippen öffnet eine Szene. Mit zwei Fingern darüberstreichen wählt mehrere aus." : "Antippen öffnet, mit zwei Fingern streichen wählt aus.").foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 Button("Auswählen") { selecting = true }.buttonStyle(.bordered)
             }

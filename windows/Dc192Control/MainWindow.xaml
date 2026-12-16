@@ -162,7 +162,7 @@
                             <Button x:Name="OverviewMode" Content="Auswählen" Click="OverviewMode_Click" />
                         </StackPanel>
                     </Grid>
-                    <ScrollViewer Grid.Row="2" Margin="0,0,-24,0">
+                    <ScrollViewer x:Name="OverviewScroll" Grid.Row="2" Margin="0,0,-24,0">
                         <StackPanel x:Name="OverviewRows" Spacing="6" Margin="0,0,24,16" />
                     </ScrollViewer>
                 </Grid>

@@ -80,6 +80,20 @@ jobs:
           sleep 15
           python3 tools/test_mcp.py http://127.0.0.1:19210/mcp "$KEY"
           xcrun simctl shutdown "$ID"
+      - name: Two-finger selection
+        if: always()
+        working-directory: ios
+        run: |
+          for NAME in iPad iPhone; do
+            ID=$(xcrun simctl list devices available -j | NAME=$NAME python3 -c "import json,os,sys; print(next(d['udid'] for r,l in sorted(json.load(sys.stdin)['devices'].items(), reverse=True) if 'iOS' in r for d in l if d['name'].startswith(os.environ['NAME'])))")
+            xcodebuild test -project DC192.xcodeproj -scheme DC192 -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+              -resultBundlePath ui-$NAME.xcresult > ui-$NAME.log 2>&1 || FAILED=1
+            grep -E "error:|Test Case|TEST " ui-$NAME.log | sort -u
+            mkdir -p ../screens/touch-$NAME
+            xcrun xcresulttool export attachments --path ui-$NAME.xcresult --output-path ../screens/touch-$NAME || true
+            xcrun simctl shutdown "$ID" || true
+          done
+          [ -z "$FAILED" ]
       - name: Screenshots of all pages
         if: always()
         run: python3 tools/ios_screens.py ios/build/Build/Products/Debug-iphonesimulator/DC192.app screens

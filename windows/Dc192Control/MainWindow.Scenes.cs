@@ -282,14 +282,93 @@ public sealed partial class MainWindow
     private void Overview_Click(object sender, RoutedEventArgs e) => ShowOverview(true);
     private void OverviewBack_Click(object sender, RoutedEventArgs e) => ShowOverview(false);
 
+    // Dragging with the mouse selects everything between the first and the current scene, like two fingers on the iPad.
+    // Starting on a selected scene takes scenes out instead.
+    private const double OverviewLabel = 92, OverviewGap = 6, OverviewTile = 50;
+    private int? _dragStart;
+    private bool _dragging;
+    private HashSet<int> _dragBefore = new();
+    private double _dragX, _dragY;   // in the visible part, because the page may scroll under a resting mouse
+    private DispatcherTimer? _dragScroll;
+
+    private int SceneAt(double x, double y)
+    {
+        double left = OverviewLabel + OverviewGap, width = (OverviewRows.ActualWidth - left + OverviewGap) / Dc192Image.ScenesPerBank;
+        int Cell(double v, int n) => Math.Clamp((int)Math.Floor(v), 0, n - 1);
+        return Dc192Image.SceneIndex(Cell((y + OverviewGap / 2) / (OverviewTile + OverviewGap), Dc192Image.Banks),
+                                     Cell((x - left + OverviewGap / 2) / width, Dc192Image.ScenesPerBank));
+    }
+
+    private void BuildOverviewDrag()
+    {
+        // The tiles handle the pointer themselves, so listen to handled events too. Touch is left to scrolling.
+        OverviewRows.AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            var p = e.GetCurrentPoint(OverviewRows);
+            if (_placing || e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch || !p.Properties.IsLeftButtonPressed || p.Position.X < OverviewLabel) return;
+            _dragStart = SceneAt(p.Position.X, p.Position.Y);
+        }), true);
+        OverviewRows.AddHandler(PointerMovedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (_dragStart == null) return;
+            var p = e.GetCurrentPoint(OverviewScroll);
+            if (!p.Properties.IsLeftButtonPressed) { EndDrag(); return; }
+            (_dragX, _dragY) = (p.Position.X, p.Position.Y);
+            DragSelect();
+        }), true);
+        OverviewRows.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => EndDrag()), true);
+        OverviewRows.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => EndDrag()), true);
+    }
+
+    private void DragSelect()
+    {
+        if (_dragStart is not int start) return;
+        var at = OverviewScroll.TransformToVisual(OverviewRows).TransformPoint(new Windows.Foundation.Point(_dragX, _dragY));
+        int end = SceneAt(at.X, at.Y);
+        if (!_dragging)
+        {
+            if (end == start) return;   // still a click
+            _dragging = true;
+            _dragBefore = new HashSet<int>(_selection);
+            if (_dragScroll == null)
+            {
+                _dragScroll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+                _dragScroll.Tick += (_, _) => DragScroll();
+            }
+            _dragScroll.Start();
+        }
+        var range = Enumerable.Range(Math.Min(start, end), Math.Abs(end - start) + 1);
+        var now = (_dragBefore.Contains(start) ? _dragBefore.Except(range) : _dragBefore.Union(range)).ToHashSet();
+        if (!_selecting || !now.SetEquals(_selection)) SelectScenes(now);
+    }
+
+    /// <summary>Near the upper or lower edge the page scrolls along.</summary>
+    private void DragScroll()
+    {
+        const double edge = 40;
+        double push = _dragY < edge ? _dragY - edge : Math.Max(0, _dragY - OverviewScroll.ViewportHeight + edge);
+        if (push == 0) return;
+        OverviewScroll.ChangeView(null, OverviewScroll.VerticalOffset + Math.Clamp(push / edge, -1, 1) * 16, null, true);
+        DragSelect();
+    }
+
+    private void EndDrag()
+    {
+        _dragStart = null;
+        _dragScroll?.Stop();
+        // The tile under the mouse may still report a click for this release.
+        if (_dragging) DispatcherQueue.TryEnqueue(() => _dragging = false);
+    }
+
     private void BuildOverview()
     {
+        BuildOverviewDrag();
         _tiles = new ToggleButton[Dc192Image.SceneCount];
         for (int b = 0; b < Dc192Image.Banks; b++)
         {
             int bank = b;
-            var row = new Grid { ColumnSpacing = 6 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
+            var row = new Grid { ColumnSpacing = OverviewGap, Height = OverviewTile };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(OverviewLabel) });
             var label = new TextBlock { Text = $"Bank {b + 1}", VerticalAlignment = VerticalAlignment.Center };
             var all = new CheckBox { Content = $"Bank {b + 1}", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
             _bankHeads.Add((label, all));
@@ -306,7 +385,7 @@ public sealed partial class MainWindow
             {
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 int index = Dc192Image.SceneIndex(b, s);
-                var t = new ToggleButton { Height = 50, Padding = new Thickness(4, 4, 4, 6), HorizontalAlignment = HorizontalAlignment.Stretch, ContextFlyout = SceneMenu(() => index, true) };
+                var t = new ToggleButton { Height = OverviewTile, Padding = new Thickness(4, 4, 4, 6), HorizontalAlignment = HorizontalAlignment.Stretch, ContextFlyout = SceneMenu(() => index, true) };
                 t.Click += (_, _) => TileClicked(index);
                 Grid.SetColumn(t, s + 1);
                 row.Children.Add(t);
@@ -336,6 +415,7 @@ public sealed partial class MainWindow
 
     private void TileClicked(int s)
     {
+        if (_dragging) { UpdateSceneActions(); return; }   // the end of a drag; the tile has switched itself
         bool ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         if (_placing) PasteScenes(s);
         else if (_selecting || ctrl) SelectScenes(_selection.Contains(s) ? _selection.Where(x => x != s) : _selection.Append(s));
@@ -386,7 +466,7 @@ public sealed partial class MainWindow
         OverviewNone.Visibility = Show(_selecting && n > 0);
         OverviewMode.Content = _placing ? "Abbrechen" : _selecting ? "Fertig" : "Auswählen";
         OverviewHint.Text = _placing ? (_clip.Count == 1 ? "Klicke auf die Szene, in die die Kopie soll." : $"Klicke auf die Szene, ab der die {_clip.Count} Szenen eingefügt werden.")
-            : !_selecting ? "Klicken öffnet eine Szene."
+            : !_selecting ? "Klicken öffnet eine Szene. Mit gedrückter Maustaste ziehen wählt mehrere aus."
             : n == 0 ? "Szenen oder ganze Bänke anklicken" : $"{n} ausgewählt";
         OverviewHint.FontWeight = _placing ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
         for (int s = 0; s < _tiles.Length; s++) _tiles[s].IsChecked = _selecting ? _selection.Contains(s) : !_placing && s == SceneIdx;
