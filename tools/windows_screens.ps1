@@ -12,6 +12,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
 }
 "@
@@ -110,6 +111,14 @@ foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
     Assert-Selected 12 "turned back to the start"
     Move-Mouse (Get-Middle 1 3), (Get-Middle 1 8)
     Assert-Selected 6 "taken out"
+    Press "Fertig"
+    $keys = @{ ctrl = 0x11; shift = 0x10 }
+    foreach ($c in @("ctrl", 1, 2, 1), @("shift", 2, 3, 10), @("ctrl", 1, 5, 9)) {
+        [Win]::keybd_event($keys[$c[0]], 0, 0, [UIntPtr]::Zero)
+        Move-Mouse @(, (Get-Middle $c[1] $c[2]))
+        [Win]::keybd_event($keys[$c[0]], 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 300
+        Assert-Selected $c[3] "$($c[0]) + click"
+    }
     Press "Fertig"
     $r = New-Object Win+R; [void][Win]::GetWindowRect($h, [ref]$r)
     $from = Get-Middle 1 1

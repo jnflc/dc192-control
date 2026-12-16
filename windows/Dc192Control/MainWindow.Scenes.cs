@@ -264,6 +264,7 @@ public sealed partial class MainWindow
     private readonly List<(TextBlock Label, CheckBox Check)> _bankHeads = new();
     private readonly HashSet<int> _selection = new();
     private bool _selecting, _placing;
+    private int? _anchor;   // where Shift+click starts
 
     private List<int> Selected => _selection.OrderBy(s => s).ToList();
 
@@ -416,9 +417,19 @@ public sealed partial class MainWindow
     private void TileClicked(int s)
     {
         if (_dragging) { UpdateSceneActions(); return; }   // the end of a drag; the tile has switched itself
-        bool ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        static bool Down(VirtualKey k) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         if (_placing) PasteScenes(s);
-        else if (_selecting || ctrl) SelectScenes(_selection.Contains(s) ? _selection.Where(x => x != s) : _selection.Append(s));
+        else if (Down(VirtualKey.Shift))
+        {
+            int from = _anchor ?? SceneIdx;   // the scene clicked last, at first the open one
+            SelectScenes(_selection.Union(Enumerable.Range(Math.Min(from, s), Math.Abs(s - from) + 1)));
+            _anchor = from;
+        }
+        else if (_selecting || Down(VirtualKey.Control))
+        {
+            SelectScenes(_selection.Contains(s) ? _selection.Where(x => x != s) : _selection.Append(s));
+            _anchor = s;
+        }
         else OpenScene(s);
     }
 
@@ -427,7 +438,7 @@ public sealed partial class MainWindow
     {
         _selecting = selecting;
         _placing = placing;
-        if (!selecting) _selection.Clear();
+        if (!selecting) { _selection.Clear(); _anchor = null; }
         UpdateSceneActions();
     }
 
