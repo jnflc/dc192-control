@@ -32,7 +32,7 @@ Ein kompletter Durchlauf umfasst 142 355 Zeichen, also rund 38 s reine Leitungsz
 
 1. Schalter MIDI/DMX auf **DMX**, Pult aus.
 2. **FIXTURE 2 + FIXTURE 3 + SCENE 1** gedrückt halten und einschalten. Das Display zeigt „rEAd“.
-3. **SCENE 7 + SCENE 8** gedrückt halten. Die Daten fließen nur, solange beide Tasten gehalten werden. Am Ende zeigt das Display „101“.
+3. **SCENE 7 + SCENE 8** zusammen drücken. Halten ist nicht nötig, die Übertragung läuft danach von selbst weiter (am Pult beobachtet 2026-12-16). Am Ende zeigt das Display „101“.
 
 ### 1.3 Sender → Pult (Speicher schreiben)
 
