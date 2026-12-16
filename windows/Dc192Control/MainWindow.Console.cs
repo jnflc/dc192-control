@@ -46,7 +46,7 @@ public sealed partial class MainWindow
         Item("Als Datei sichern …", Save_Click);
         Item("Datei öffnen …", Open_Click);
         file.Items.Add(new MenuFlyoutSeparator());
-        Item("Letztes Abbild aus der Bridge laden …", LoadBridgeImage_Click);
+        Item("Letzten Pult-Stand aus der Bridge laden …", LoadBridgeImage_Click);
 
         Make("Vom Pult lesen", "\uE896", ReadConsole_Click);
         _sendButtons.Add(Make("An Pult senden", "\uE898", WriteConsole_Click));
@@ -203,16 +203,16 @@ public sealed partial class MainWindow
         {
             if (!(await b.GetStatusAsync()).ImageValid)
             {
-                ShowInfo("In der Bridge liegt noch kein Abbild. Lies zuerst das Pult.", InfoBarSeverity.Warning);
+                ShowInfo("In der Bridge liegt noch kein Pult-Stand. Lies zuerst das Pult.", InfoBarSeverity.Warning);
                 return;
             }
         }
         catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error, "Bridge"); return; }
-        if (!await ConfirmAsync("Letztes Abbild laden",
-                "Die Bridge hebt das zuletzt gelesene oder gesendete Abbild auf. Es ersetzt den Stand in dieser App. " +
+        if (!await ConfirmAsync("Letzten Pult-Stand laden",
+                "Die Bridge hebt den zuletzt gelesenen oder gesendeten Pult-Stand auf. Er ersetzt den Stand in dieser App. " +
                 "Änderungen, die du seitdem direkt am Pult gemacht hast, sind darin nicht enthalten.", "Laden")) return;
         byte[]? data = null;
-        bool ok = await RunWithProgressAsync("Letztes Abbild laden", "Das Pult muss dafür nicht im Lesemodus sein.",
+        bool ok = await RunWithProgressAsync("Letzten Pult-Stand laden", "Das Pult muss dafür nicht im Lesemodus sein.",
             async (p, ct) =>
             {
                 p.Report(("Übertrage Abbild zur App …", 0));

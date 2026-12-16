@@ -35,7 +35,7 @@ Die Verbindung ist nicht verschlüsselt. Nutze sie nur im eigenen WLAN. KI-Apps 
 | `save_device`, `delete_device` | Geräte in der App anlegen, ändern, löschen |
 | `set_console_settings` | MIDI-Kanal, Fade-Modus, Joystick-Zuordnung |
 | `undo` | die letzte Änderung der KI zurücknehmen |
-| `load_from_bridge` | das letzte Abbild aus der Bridge laden |
+| `load_from_bridge` | den letzten Pult-Stand aus der Bridge laden |
 | `send_to_console` | öffnet nur das Fenster „An Pult senden“; gesendet wird erst, wenn du dort bestätigst |
 | `play_live` | Bank, Szene, Chase, Auto, Audio oder Blackout am Pult auslösen; nur wenn „Live-Steuerung erlauben“ eingeschaltet ist |
 

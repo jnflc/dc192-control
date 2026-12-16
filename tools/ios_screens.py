@@ -2,7 +2,7 @@
 
     python3 tools/ios_screens.py path/to/DC192.app OUTPUT_DIR
 """
-import json, os, secrets, subprocess, sys, time
+import json, os, re, secrets, subprocess, sys, time
 
 from demo_data import fill
 
@@ -10,7 +10,7 @@ APP, OUT = sys.argv[1:3]
 BUNDLE, KEY = "de.dc192.control", secrets.token_hex(24)
 PAGES = ["scenes", "devices", "chases", "live", "console", "connection", "help", "send", "nobridge"]
 TARGETS = [("ipad11", ("iPad Pro 11", "iPad Air 11"), PAGES, "light"), ("ipad11-dark", ("iPad Pro 11", "iPad Air 11"), ["scenes", "console"], "dark"),
-           ("iphone", ("iPhone 1", "iPhone"), ["scenes", "devices", "console", "send"], "light")]
+           ("iphone", ("iPhone 17", "iPhone 16", "iPhone"), ["scenes", "devices", "live", "console", "send"], "light")]
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -29,7 +29,7 @@ for label, names, pages, look in TARGETS:
     found = [d["udid"] for r, l in sorted(json.loads(sim("list", "devices", "available", "-j"))["devices"].items(), reverse=True)
              if "iOS" in r for n in names for d in l if d["name"].startswith(n)]
     if not found: print("no simulator for", label); continue
-    udid = found[0]
+    udid, display = found[0], []
     if booted != udid:
         if booted: sim("shutdown", booted)
         sim("boot", udid); sim("bootstatus", udid); sim("install", udid, APP)
@@ -39,8 +39,10 @@ for label, names, pages, look in TARGETS:
     for p in pages:
         launch(p); time.sleep(6)
         for attempt in range(6):  # a freshly booted simulator refuses the first ones
-            r = subprocess.run(["xcrun", "simctl", "io", udid, "screenshot", f"{OUT}/{label}-{p}.png"], capture_output=True, text=True)
+            r = subprocess.run(["xcrun", "simctl", "io", udid, "screenshot", *display, f"{OUT}/{label}-{p}.png"], capture_output=True, text=True)
             if r.returncode == 0: break
+            outer = re.search(r"(--display=\d+)\s+\S+ \(primary\)", r.stderr)  # models with two displays
+            if outer: display = [outer[1]]
             print("retry", label, p, r.stderr.strip()[-200:], flush=True); time.sleep(10)
         else: raise SystemExit("no screenshot")
         print("ok", label, p, flush=True)

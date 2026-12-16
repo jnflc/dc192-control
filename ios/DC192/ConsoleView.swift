@@ -62,11 +62,11 @@ struct ConsoleDialogs: View {
                     Text("Lesen und Senden laufen über die Bridge im Pult. Sie hat nur Strom, wenn das Pult eingeschaltet ist.\n\n\(state.statusError ?? "")")
                 }
             Color.clear
-                .alert("Letztes Abbild laden?", isPresented: $state.confirmLoadBridge) {
+                .alert("Letzten Pult-Stand laden?", isPresented: $state.confirmLoadBridge) {
                     Button("Laden") { state.loadFromBridge() }
                     Button("Abbrechen", role: .cancel) { }
                 } message: {
-                    Text("Die Bridge hebt das zuletzt gelesene oder gesendete Abbild auf. Es ersetzt den Stand in dieser App. Änderungen, die du seitdem direkt am Pult gemacht hast, sind darin nicht enthalten.")
+                    Text("Die Bridge hebt den zuletzt gelesenen oder gesendeten Pult-Stand auf. Er ersetzt den Stand in dieser App. Änderungen, die du seitdem direkt am Pult gemacht hast, sind darin nicht enthalten.")
                 }
         }
     }
@@ -96,7 +96,7 @@ struct ConsoleSheet: View {
                     .symbolRenderingMode(.multicolor)
                 HStack(spacing: 12) {
                     Button("Abbrechen", role: .cancel) { state.confirmSend = false }.buttonStyle(.bordered)
-                    Button("Jetzt senden") { state.sendToConsole(); state.confirmSend = false }.buttonStyle(.borderedProminent)
+                    Button("Jetzt senden") { state.sendToConsole(); state.confirmSend = false }.mainAction()
                 }
                 .controlSize(.large)
             }
@@ -161,7 +161,7 @@ struct ConsoleView: View {
             Section {
                 Button("Als Datei sichern", systemImage: "square.and.arrow.up") { state.exportingFile = true }
                 Button("Datei öffnen", systemImage: "folder") { state.importingFile = true }
-                Button("Letztes Abbild aus der Bridge laden", systemImage: "clock.arrow.circlepath") { state.requestLoadBridge() }
+                Button("Letzten Pult-Stand aus der Bridge laden", systemImage: "clock.arrow.circlepath") { state.requestLoadBridge() }
             } header: {
                 Text("Sicherungen")
             } footer: {
@@ -214,14 +214,11 @@ struct ConsoleView: View {
     }
 
     @ViewBuilder private var transferButtons: some View {
-        Button { state.requestRead() } label: {
-            transferLabel("Vom Pult lesen", "arrow.down.circle")
-        }
-        .buttonStyle(.bordered).controlSize(.large)
-        Button { state.requestSend() } label: {
-            transferLabel("An Pult senden", "arrow.up.circle")
-        }
-        .buttonStyle(.borderedProminent).controlSize(.large)
+        // the filled button is the next sensible step: read first, send once there are changes
+        let read = Button { state.requestRead() } label: { transferLabel("Vom Pult lesen", "arrow.down.circle") }
+        let send = Button { state.requestSend() } label: { transferLabel("An Pult senden", "arrow.up.circle") }
+        if state.syncState == .unknown { read.mainAction().controlSize(.large) } else { read.buttonStyle(.bordered).controlSize(.large) }
+        if state.syncState == .changed { send.mainAction().controlSize(.large) } else { send.buttonStyle(.bordered).controlSize(.large) }
     }
 }
 
@@ -313,4 +310,18 @@ struct JoystickView: View {
             state.image.setJoystick(fixture, axis, a)
         })
     }
+}
+
+/// Filled button. In dark mode the accent colour is a bright orange, on which only dark text is readable.
+private struct MainAction: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+    func body(content: Content) -> some View {
+        content.buttonStyle(.borderedProminent)
+            .foregroundStyle(!enabled ? Color.secondary : scheme == .dark ? Color.black : Color.white)
+    }
+}
+
+extension View {
+    func mainAction() -> some View { modifier(MainAction()) }
 }

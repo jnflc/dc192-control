@@ -308,7 +308,7 @@ struct DevicesView: View {
                 } description: {
                     Text("Lege deine Scheinwerfer an: Name, DMX-Startadresse und welche Kanäle was bedeuten. Danach stellst du unter „Szenen“ Farbe und Helligkeit ein statt einzelner Kanäle. Eine Geräteliste aus der Windows-App übernimmst du über „Geräteliste importieren“.")
                 } actions: {
-                    Button("Gerät hinzufügen") { add() }.buttonStyle(.borderedProminent)
+                    Button("Gerät hinzufügen") { add() }.mainAction()
                 }
             } else {
                 Section {
@@ -535,7 +535,7 @@ struct DeviceEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isNew ? "Hinzufügen" : "Sichern", systemImage: "checkmark") { save() }
-                        .buttonStyle(.borderedProminent)
+                        .mainAction()
                         .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -901,7 +901,7 @@ struct GroupCreator: View {
                         state.message = "Gruppe „\(l[0].group ?? name)“ mit \(l.count) Geräten angelegt." + (over ? " Achtung: Sie überschneidet sich mit anderen Geräten, bitte Startadressen prüfen." : "")
                         dismiss()
                     }
-                    .buttonStyle(.borderedProminent)
+                    .mainAction()
                 }
             }
             .onAppear {

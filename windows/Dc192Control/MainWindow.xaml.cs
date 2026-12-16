@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -100,7 +100,7 @@ public sealed partial class MainWindow : Window
         BuildChasesPage();
         BuildConsolePage();
         BuildAiPage();
-        HelpText.Text = HelpContent.Text;
+        ShowHelp();
         PortRefresh_Click(null, null);
         HostBox.Text = _settings.Host;
         ConnMode.SelectedIndex = _settings.Mode;
@@ -1014,6 +1014,21 @@ public sealed partial class MainWindow : Window
 
     private async void Special_Click(object sender, RoutedEventArgs e) => await SendNoteAsync(int.Parse((string)((Button)sender).Tag));
 
+    private void LiveConnect_Click(object sender, RoutedEventArgs e) => Nav.SelectedItem = Nav.MenuItems.OfType<NavigationViewItem>().First(i => (string)i.Tag == "connection");
+
+    /// <summary>Help text; lines starting with "# " are headings.</summary>
+    private void ShowHelp()
+    {
+        HelpText.Inlines.Clear();
+        foreach (var line in HelpContent.Text.Replace("\r", "").Split('\n'))
+        {
+            var run = new Microsoft.UI.Xaml.Documents.Run { Text = line.StartsWith("# ") ? line[2..] : line };
+            if (line.StartsWith("# ")) { run.FontSize = 20; run.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold; }
+            HelpText.Inlines.Add(run);
+            HelpText.Inlines.Add(new Microsoft.UI.Xaml.Documents.LineBreak());
+        }
+    }
+
     private bool _liveLoop;
 
     /// <summary>While the live page is open and MIDI goes through the bridge, keeps its low-latency mode on.</summary>
@@ -1026,6 +1041,7 @@ public sealed partial class MainWindow : Window
             while (ControlPage.Visibility == Visibility.Visible)
             {
                 bool live = false;
+                LiveWarning.IsOpen = MidiOutBox.SelectedItem as string == BridgeMidiName && _bridge == null;
                 if (MidiOutBox.SelectedItem as string == BridgeMidiName && _busy == 0 && _bridge is IBridge b)
                     try { live = await b.KeepLiveAsync(); } catch { }
                 LiveState.Text = MidiOutBox.SelectedItem as string != BridgeMidiName ? ""

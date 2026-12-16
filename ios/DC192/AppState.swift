@@ -336,12 +336,12 @@ final class AppState: ObservableObject {
 
     /// Loads the image the bridge kept from the last read or send (firmware 3.6+ keeps it without power).
     func loadFromBridge() {
-        transferTitle = "Letztes Abbild laden"
+        transferTitle = "Letzten Pult-Stand laden"
         transferSteps = ["Das Pult muss dafür nicht im Lesemodus sein."]
         runTransfer { state, progress in
             let b = state.bridge
             guard try await b.status().image_valid else {
-                throw BridgeError.http("In der Bridge liegt noch kein Abbild. Lies zuerst das Pult.")
+                throw BridgeError.http("In der Bridge liegt noch kein Pult-Stand. Lies zuerst das Pult.")
             }
             progress("Übertrage Abbild …", 0.5)
             let bytes = try await b.getImage()

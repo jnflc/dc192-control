@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Window
     x:Class="Dc192Control.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -216,9 +216,39 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="Live-Steuerung (MIDI)" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
+                            <TextBlock Text="Live-Steuerung" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
                             <Grid x:Name="ControlBarSlot" Grid.Column="1" />
                         </Grid>
+                        <InfoBar x:Name="LiveWarning" IsOpen="False" IsClosable="False" Severity="Warning" Title="Keine Verbindung zur Bridge"
+                                 Message="Die Tasten wirken erst, wenn sie verbunden ist.">
+                            <InfoBar.ActionButton>
+                                <Button Content="Verbindung öffnen" Click="LiveConnect_Click" />
+                            </InfoBar.ActionButton>
+                        </InfoBar>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="Blackout" Width="140" Height="44" FontWeight="SemiBold" ClickMode="Press" Click="Special_Click" Tag="52">
+                                <Button.Resources>
+                                    <SolidColorBrush x:Key="ButtonBackground" Color="#C42B1C" />
+                                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#B3271A" />
+                                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#8E1F14" />
+                                    <SolidColorBrush x:Key="ButtonForeground" Color="White" />
+                                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
+                                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="White" />
+                                </Button.Resources>
+                            </Button>
+                            <Button Content="Auto" Width="110" Height="44" ClickMode="Press" Click="Special_Click" Tag="51" />
+                            <Button Content="Audio" Width="110" Height="44" ClickMode="Press" Click="Special_Click" Tag="50" />
+                        </StackPanel>
+                        <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
+                                   Text="Blackout und Auto schalten um: noch einmal drücken hebt es auf. Nach dem Einschalten des Pults ist Blackout an und Auto aus. Ein Chase läuft nur mit „Auto“ von selbst weiter, das Tempo bestimmt der SPEED-Regler (bis 10 Minuten je Step)." />
+
+                        <TextBlock Text="Bänke" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <VariableSizedWrapGrid x:Name="BankGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="44" MaximumRowsOrColumns="10" />
+                        <TextBlock Text="Szenen" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <VariableSizedWrapGrid x:Name="SceneGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="56" MaximumRowsOrColumns="8" />
+                        <TextBlock Text="Chases" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <VariableSizedWrapGrid x:Name="ChaseGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="44" MaximumRowsOrColumns="12" />
+                        <TextBlock Text="MIDI-Verbindung zum Pult" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0" />
                         <TextBlock TextWrapping="Wrap" Opacity="0.8"
                                    Text="Das Pult nimmt MIDI-Befehle am DIN-Eingang MIDI IN an, wenn der Schalter auf DMX steht. Wähle als Ausgang ein MIDI-Interface, das mit MIDI IN des Pults verbunden ist, oder die Bridge (DIN-Buchse am ESP32, GPIO0 beim C3, GPIO17 beim S3)." />
                         <StackPanel Orientation="Horizontal" Spacing="12">
@@ -227,20 +257,6 @@
                             <Button Content="Aktualisieren" VerticalAlignment="Bottom" Click="MidiRefresh_Click" />
                         </StackPanel>
                         <TextBlock x:Name="LiveState" Opacity="0.7" FontSize="12" TextWrapping="Wrap" />
-
-                        <TextBlock Text="Bänke" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <VariableSizedWrapGrid x:Name="BankGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="44" MaximumRowsOrColumns="10" />
-                        <TextBlock Text="Szenen" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <VariableSizedWrapGrid x:Name="SceneGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="56" MaximumRowsOrColumns="8" />
-                        <TextBlock Text="Chases" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <VariableSizedWrapGrid x:Name="ChaseGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="44" MaximumRowsOrColumns="12" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button Content="Audio" Width="110" ClickMode="Press" Click="Special_Click" Tag="50" />
-                            <Button Content="Auto" Width="110" ClickMode="Press" Click="Special_Click" Tag="51" />
-                            <Button Content="Blackout" Width="110" ClickMode="Press" Click="Special_Click" Tag="52" Style="{StaticResource AccentButtonStyle}" />
-                        </StackPanel>
-                        <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
-                                   Text="Ein Chase läuft nur mit „Auto“ von selbst weiter. Das Tempo bestimmt der SPEED-Regler am Pult (bis 10 Minuten je Step)." />
 
                         <TextBlock Text="MIDI-Monitor" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0" />
                         <TextBlock TextWrapping="Wrap" Opacity="0.8"
@@ -280,13 +296,15 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <TextBlock x:Name="ChaseTitle" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <TextBlock x:Name="ChaseTitle" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+                        <Button Content="Chase leeren" HorizontalAlignment="Right" Click="ChaseClear_Click" />
                         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
                             <ComboBox x:Name="ChaseBankBox" Header="Bank" Width="120" />
                             <ComboBox x:Name="ChaseSceneBox" Header="Szene" Width="100" />
                             <Button Content="Step hinzufügen" VerticalAlignment="Bottom" Click="ChaseAddStep_Click" Style="{StaticResource AccentButtonStyle}" />
-                            <Button Content="Ganze Bank hinzufügen" VerticalAlignment="Bottom" Click="ChaseAddBank_Click" />
+                            <Button Content="Ganze Bank" VerticalAlignment="Bottom" Click="ChaseAddBank_Click" ToolTipService.ToolTip="Fügt alle 8 Szenen der Bank hinzu" />
                         </StackPanel>
                         <ListView x:Name="ChaseStepsView" Grid.Row="2" SelectionMode="Extended" CanReorderItems="True" AllowDrop="True"
                                   CanDragItems="True" DragItemsCompleted="ChaseStepsView_DragItemsCompleted" SelectionChanged="ChaseStepsView_SelectionChanged"
@@ -297,9 +315,8 @@
                             <Button x:Name="ChaseDownButton" Content="Nach unten" Click="ChaseDown_Click" />
                             <Button x:Name="ChaseRemoveButton" Content="Entfernen" Click="ChaseRemove_Click" />
                             <Button x:Name="ChaseOpenButton" Content="Szene bearbeiten" Click="ChaseOpen_Click" />
-                            <Button Content="Chase leeren" Click="ChaseClear_Click" />
-                            <TextBlock x:Name="ChaseHint" VerticalAlignment="Center" Opacity="0.7" Margin="8,0,0,0" />
                         </StackPanel>
+                        <TextBlock x:Name="ChaseHint" Grid.Row="4" TextWrapping="Wrap" Opacity="0.7" FontSize="12" />
                     </Grid>
                 </Grid>
 
@@ -376,7 +393,7 @@
 
                 <!-- ================= CONNECTION ================= -->
                 <ScrollViewer x:Name="ConnectionPage" Visibility="Collapsed">
-                    <StackPanel Padding="24,12,24,24" Spacing="16" MaxWidth="760" HorizontalAlignment="Left">
+                    <StackPanel Padding="24,12,24,24" Spacing="16">
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -385,6 +402,7 @@
                             <TextBlock Text="Bridge" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
                             <Grid x:Name="ConnectionBarSlot" Grid.Column="1" />
                         </Grid>
+                        <StackPanel Spacing="16" MaxWidth="760" HorizontalAlignment="Left">
                         <TextBlock TextWrapping="Wrap" Opacity="0.8"
                                    Text="Die Bridge (ESP32-C3 oder ESP32-S3) steckt in der vorderen „USB PORT“-Buchse des Pults (die in Wahrheit eine RS-485-Schnittstelle ist). Die App spricht mit ihr per Bluetooth, per WLAN oder – nur beim ESP32-S3 – per USB-Kabel am UART-Anschluss." />
                         <RadioButtons x:Name="ConnMode" Header="Verbindungsart" SelectedIndex="0" SelectionChanged="ConnMode_SelectionChanged">
@@ -459,12 +477,13 @@
                                 <Button Content="Nur neu starten" Click="CfgRestart_Click" />
                             </StackPanel>
                         </StackPanel>
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
 
                 <!-- ================= HELP ================= -->
                 <ScrollViewer x:Name="HelpPage" Visibility="Collapsed">
-                    <StackPanel Padding="24,12,24,24" Spacing="12" MaxWidth="820" HorizontalAlignment="Left">
+                    <StackPanel Padding="24,12,24,24" Spacing="12">
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -473,7 +492,9 @@
                             <TextBlock Text="Hilfe" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
                             <Grid x:Name="HelpBarSlot" Grid.Column="1" />
                         </Grid>
+                        <StackPanel Spacing="12" MaxWidth="820" HorizontalAlignment="Left">
                         <TextBlock x:Name="HelpText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
 

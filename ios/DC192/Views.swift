@@ -119,7 +119,7 @@ struct ScenesView: View {
                         Text("Lege deine Scheinwerfer mit Namen, DMX-Adresse und Kanalbelegung an. Dann stellst du hier Farbe und Helligkeit ein.")
                     } actions: {
                         Button("Gerät hinzufügen") { editTarget = DeviceEditTarget(device: state.newDevice(), isNew: true) }
-                            .buttonStyle(.borderedProminent)
+                            .mainAction()
                     }
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16)], alignment: .leading, spacing: 16) {
@@ -336,19 +336,20 @@ struct ControlView: View {
                     }
                 }
             }
-            Section("Bänke") { grid(count: 30, cols: 10) { Dc192Midi.bank($0) } }
-            Section("Szenen") { grid(count: 8, cols: 8) { Dc192Midi.scene($0) } }
-            Section("Chases") { grid(count: 12, cols: 6) { Dc192Midi.chase($0) } }
             Section {
                 HStack(spacing: 12) {
-                    Button("Audio") { send(Dc192Midi.audio) }.buttonStyle(.bordered)
-                    Button("Auto") { send(Dc192Midi.auto) }.buttonStyle(.bordered)
-                    Button("Blackout") { send(Dc192Midi.blackout) }.buttonStyle(.borderedProminent)
+                    Button { send(Dc192Midi.blackout) } label: { Text("Blackout").bold().frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent).tint(Color(red: 0.77, green: 0.17, blue: 0.11))
+                    Button { send(Dc192Midi.auto) } label: { Text("Auto").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                    Button { send(Dc192Midi.audio) } label: { Text("Audio").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
                 }
                 .controlSize(.large)
             } footer: {
-                Text("Ein Chase läuft nur mit „Auto“ von selbst weiter. Das Tempo bestimmt der SPEED-Regler am Pult (bis 10 Minuten je Step).")
+                Text("Blackout und Auto schalten um: noch einmal drücken hebt es auf. Nach dem Einschalten des Pults ist Blackout an und Auto aus. Ein Chase läuft nur mit „Auto“ von selbst weiter, das Tempo bestimmt der SPEED-Regler (bis 10 Minuten je Step).")
             }
+            Section("Bänke") { grid(count: 30, cols: 10) { Dc192Midi.bank($0) } }
+            Section("Szenen") { grid(count: 8, cols: 8) { Dc192Midi.scene($0) } }
+            Section("Chases") { grid(count: 12, cols: 6) { Dc192Midi.chase($0) } }
             Section {
                 Picker("Ausgang", selection: $destName) {
                     Text("Bridge (DIN-MIDI am ESP32)").tag("")
@@ -454,7 +455,7 @@ struct ChaseEditorView: View {
 
     private var addStepButton: some View {
         Button("Step hinzufügen") { add([Dc192Image.sceneIndex(bank: bank, scene: scene)]) }
-            .buttonStyle(.borderedProminent)
+            .mainAction()
     }
 
     private var addBankButton: some View {
@@ -580,7 +581,8 @@ struct ConnectionView: View {
                     .disabled(state.status == nil)
                 NavigationLink("Diagnose") { DiagnosticsView() }
             } footer: {
-                Text("WLAN, Bluetooth, Namen, Passwörter, Sendepause, Baudrate und MIDI-Ausgang der Bridge.")
+                Text(state.status == nil ? "Die Bridge-Einstellungen öffnen sich, sobald die App mit der Bridge verbunden ist."
+                     : "WLAN, Bluetooth, Namen, Passwörter, Sendepause, Baudrate und MIDI-Ausgang der Bridge.")
             }
         }
         .keyboardDoneButton()
@@ -1009,7 +1011,7 @@ struct HelpView: View {
             }
             Section("Pult-Einstellungen") {
                 Text("Auf der Seite „Pult“ stehen MIDI-Kanal, Wirkung von FADE TIME und die Joystick-Zuordnung. Sie gelten am Pult erst nach „An Pult senden“. Nach dem Lesen und Senden übernimmt die Live-Seite den MIDI-Kanal des Pults.")
-                Text("„Letztes Abbild aus der Bridge laden“ holt, was zuletzt gelesen oder gesendet wurde, ohne das Pult in den Lesemodus zu bringen.")
+                Text("„Letzten Pult-Stand aus der Bridge laden“ holt, was zuletzt gelesen oder gesendet wurde, ohne das Pult in den Lesemodus zu bringen.")
             }
             Section("KI-Zugriff") {
                 Text("Ein KI-Programm auf deinem Computer kann hier Szenen erstellen, wenn es MCP über HTTP unterstützt. Einrichten: „Pult“ → „KI-Zugriff“ einschalten und Adresse und Schlüssel im KI-Programm eintragen. iPad und Computer müssen im selben WLAN sein, und diese App muss geöffnet bleiben.")
