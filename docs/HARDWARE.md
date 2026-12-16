@@ -176,3 +176,11 @@ Das zuletzt vollständig empfangene oder hochgeladene Abbild liegt im Flash (Ber
 - Beide Apps zeigen den WLAN-Fehler in der Statuszeile und haben neben dem SSID-Feld eine Netzsuche.
 
 mDNS: `<host>.local`, Dienst `_dc192._tcp`. Eigenes Netz: **DC192-Bridge**, Passwort `dc192bridge`, IP 192.168.4.1.
+
+## Firmware 4.0.0: ESP-IDF statt Arduino
+
+- Gebaut wird mit ESP-IDF v6.0.3: in dessen Terminal `python build.py` im Ordner `firmware/`. Ergebnis in `firmware/out/`. PlatformIO wird nicht mehr gebraucht; ältere Angaben dazu gelten bis 3.6.0.
+- HTTP-API, Befehle, Bluetooth-Dienste, Einstellungen, Pult-Abbild und Flash-Aufteilung sind wie bei 3.6.0. Der Bootloader ist weiter der von 3.6.0 (`firmware/boot/`), weil Updates per Funk ihn nicht austauschen.
+- **Rückfall:** Nach einem Update bestätigt sich die neue Firmware erst, wenn sie 15 s läuft und eine App sie erreicht hat, oder vor einem gewollten Neustart. Startet die Bridge vorher neu (Absturz, Strom weg), läuft wieder die vorige Firmware.
+- Zurück auf 3.6.0: in der App `dc192-bridge-<board>-app.bin` aus Release v1.15.0 aufspielen.
+- Tests ohne Hardware: `firmware/test/run_host_tests.py` und `firmware/test/emulator.py` (QEMU; ohne WLAN, Bluetooth und Pult-Timing). Auf echter Hardware ist 4.0.0 noch nicht geprüft.

@@ -1,6 +1,7 @@
 #include "image.h"
 #include <esp_partition.h>
 #include <nvs.h>
+#include <sdkconfig.h>
 #include <string.h>
 #include "blog.h"
 
@@ -10,9 +11,24 @@ volatile bool g_imgValid = false;
 
 static const esp_partition_t* g_part = nullptr;
 static const uint8_t* g_map = nullptr;   // both slots
+static esp_partition_mmap_handle_t g_mapH;
 static uint8_t g_cur = 0;
 static bool g_dirty = false;             // the free slot is not erased
 static bool g_open = false;              // a new image is being written
+
+static bool mapFlash() {
+  const void* m = nullptr;
+  if (esp_partition_mmap(g_part, 0, 2 * IMG_SIZE, ESP_PARTITION_MMAP_DATA, &m, &g_mapH) != ESP_OK) return false;
+  g_map = (const uint8_t*)m;
+  return true;
+}
+
+static void flashChanged() {
+#if CONFIG_DC192_EMULATOR   // QEMU keeps showing the old contents until the flash is mapped anew
+  esp_partition_munmap(g_mapH);
+  mapFlash();
+#endif
+}
 
 static uint32_t freeAt() { return (g_cur ^ 1) * IMG_SIZE; }
 
@@ -23,20 +39,18 @@ static bool isBlank(const uint8_t* p, size_t n) {
 
 static void eraseFree() {
   esp_err_t e = esp_partition_erase_range(g_part, freeAt(), IMG_SIZE);
+  flashChanged();
   if (e == ESP_OK) g_dirty = false;
   else blog("Abbild: Loeschen fehlgeschlagen (%s)", esp_err_to_name(e));
 }
 
 void imgBegin() {
   g_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr);
-  esp_partition_mmap_handle_t h;
-  const void* m = nullptr;
-  if (!g_part || g_part->size < 2 * IMG_SIZE || esp_partition_mmap(g_part, 0, 2 * IMG_SIZE, ESP_PARTITION_MMAP_DATA, &m, &h) != ESP_OK) {
+  if (!g_part || g_part->size < 2 * IMG_SIZE || !mapFlash()) {
     g_part = nullptr;
     blog("Abbild: kein Speicherbereich im Flash");
     return;
   }
-  g_map = (const uint8_t*)m;
   uint8_t s = 0xFF;
   nvs_handle_t p;
   if (nvs_open("image", NVS_READONLY, &p) == ESP_OK) { if (nvs_get_u8(p, "slot", &s) != ESP_OK) s = 0xFF; nvs_close(p); }
@@ -60,7 +74,9 @@ bool imgWrite(uint32_t at, const uint8_t* b, size_t n) {
   g_open = true;
   if (!isBlank(f, n)) return memcmp(f, b, n) == 0;   // flash can only be written once after an erase
   g_dirty = true;
-  return esp_partition_write(g_part, freeAt() + at, b, n) == ESP_OK && memcmp(f, b, n) == 0;
+  const esp_err_t e = esp_partition_write(g_part, freeAt() + at, b, n);
+  flashChanged();
+  return e == ESP_OK && memcmp(f, b, n) == 0;
 }
 
 bool imgCommit() {

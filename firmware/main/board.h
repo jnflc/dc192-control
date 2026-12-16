@@ -11,7 +11,7 @@
   static const int PIN_BOOT_BTN = 0;
   static const int DEFAULT_MIDI_PIN = 17;
   #define HAS_SERIAL_CONSOLE 1            // second USB port (CH343 UART) for the PC
-  #define HAS_LEVEL_ADC 1
+  #define HAS_LEVEL_ADC !CONFIG_DC192_EMULATOR   // QEMU has no ADC
 #elif CONFIG_IDF_TARGET_ESP32C3
   #define BOARD_NAME "ESP32-C3"
   #define BOARD_KEY "c3"

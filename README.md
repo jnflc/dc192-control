@@ -20,7 +20,7 @@ Szenen-Editor und Fernsteuerung für das DMX-Pult **Botex DC-192**. Es gibt eine
 
 | Ordner | |
 |---|---|
-| `firmware/` | Bridge-Firmware für ESP32-C3 und ESP32-S3 (PlatformIO, Arduino): RS-485-Link, Bluetooth LE (Befehle + BLE-MIDI), WLAN, HTTP-API, mDNS, MIDI-Out, Einstellungen im Flash |
+| `firmware/` | Bridge-Firmware für ESP32-C3 und ESP32-S3 (ESP-IDF 6.0.3, ab Firmware 4.0.0; bauen mit `python build.py` in `firmware/`): RS-485-Link, Bluetooth LE (Befehle + BLE-MIDI), WLAN, HTTP-API, mDNS, MIDI-Out, Einstellungen im Flash |
 | `windows/` | Windows-11-App (WinUI 3, .NET 8, entpackt/self-contained) |
 | `ios/` | iPadOS/iOS-App (SwiftUI, CoreBluetooth, CoreMIDI, Bonjour), ab iPadOS 26. Das Projekt wird mit XcodeGen erzeugt und in GitHub Actions mit Xcode 27 gebaut |
 | `tools/` | Python-Werkzeuge (`dc192_link.py` für Lesen/Schreiben per Kommandozeile) |

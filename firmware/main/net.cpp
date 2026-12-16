@@ -34,6 +34,7 @@ bool netUp() { return g_up; }
 bool netConnected() { return g_gotIp; }
 bool netAp() { return g_ap; }
 void netUsed() { g_usedMs = millis() | 1; }
+bool netReached() { return g_usedMs != 0; }
 
 static Str ipText(const esp_ip4_addr_t& a) { return fmt(IPSTR, IP2STR(&a)); }
 static Str ipOf(esp_netif_t* n) {
@@ -67,21 +68,6 @@ static Str reasonText(int r) {
   }
 }
 Str netErrorText() { return reasonText(g_reason); }
-
-// Reasons after which another attempt makes sense at once; netWatch() takes care of the others.
-static bool reconnectable(int r) {
-  switch (r) {
-    case WIFI_REASON_UNSPECIFIED: case WIFI_REASON_AUTH_EXPIRE: case WIFI_REASON_AUTH_LEAVE: case WIFI_REASON_DISASSOC_DUE_TO_INACTIVITY:
-    case WIFI_REASON_ASSOC_TOOMANY: case WIFI_REASON_CLASS2_FRAME_FROM_NONAUTH_STA: case WIFI_REASON_CLASS3_FRAME_FROM_NONASSOC_STA: case WIFI_REASON_ASSOC_NOT_AUTHED:
-    case WIFI_REASON_MIC_FAILURE: case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT: case WIFI_REASON_GROUP_KEY_UPDATE_TIMEOUT:
-    case WIFI_REASON_IE_IN_4WAY_DIFFERS: case WIFI_REASON_INVALID_PMKID: case WIFI_REASON_802_1X_AUTH_FAILED:
-    case WIFI_REASON_BEACON_TIMEOUT: case WIFI_REASON_NO_AP_FOUND: case WIFI_REASON_ASSOC_FAIL: case WIFI_REASON_HANDSHAKE_TIMEOUT:
-    case WIFI_REASON_CONNECTION_FAIL: case WIFI_REASON_AP_TSF_RESET: case WIFI_REASON_ROAMING:
-    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY: case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
-      return true;
-    default: return false;
-  }
-}
 
 static void startMdns() {
   mdns_free();
@@ -134,6 +120,21 @@ void netStart() {
 
 #else
 // ---------- WLAN ----------
+// Reasons after which another attempt makes sense at once; netWatch() takes care of the others.
+static bool reconnectable(int r) {
+  switch (r) {
+    case WIFI_REASON_UNSPECIFIED: case WIFI_REASON_AUTH_EXPIRE: case WIFI_REASON_AUTH_LEAVE: case WIFI_REASON_DISASSOC_DUE_TO_INACTIVITY:
+    case WIFI_REASON_ASSOC_TOOMANY: case WIFI_REASON_CLASS2_FRAME_FROM_NONAUTH_STA: case WIFI_REASON_CLASS3_FRAME_FROM_NONASSOC_STA: case WIFI_REASON_ASSOC_NOT_AUTHED:
+    case WIFI_REASON_MIC_FAILURE: case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT: case WIFI_REASON_GROUP_KEY_UPDATE_TIMEOUT:
+    case WIFI_REASON_IE_IN_4WAY_DIFFERS: case WIFI_REASON_INVALID_PMKID: case WIFI_REASON_802_1X_AUTH_FAILED:
+    case WIFI_REASON_BEACON_TIMEOUT: case WIFI_REASON_NO_AP_FOUND: case WIFI_REASON_ASSOC_FAIL: case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_CONNECTION_FAIL: case WIFI_REASON_AP_TSF_RESET: case WIFI_REASON_ROAMING:
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY: case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+      return true;
+    default: return false;
+  }
+}
+
 int netRssi() {
   int r = 0;
   return esp_wifi_sta_get_rssi(&r) == ESP_OK ? r : 0;

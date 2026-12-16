@@ -28,6 +28,8 @@
 // Marker the apps search for in a firmware file to show its version and board before updating.
 static const char FW_TAG[] = "DC192-FW:" FW_VERSION ":" BOARD_KEY ";";
 
+static bool g_reached = false;   // an app has got through to this firmware since the start
+
 // ---------- PC connection (S3) ----------
 #if HAS_SERIAL_CONSOLE
 static const uart_port_t PC = UART_NUM_0;
@@ -56,7 +58,7 @@ static void pcPoll() {
   char b[256];
   for (int n; (n = uart_read_bytes(PC, b, sizeof(b), 0)) > 0;) {
     for (int i = 0; i < n; i++) {
-      if (b[i] == '\n') { handleLine(line, g_pc); line.clear(); }
+      if (b[i] == '\n') { handleLine(line, g_pc); line.clear(); g_reached = true; }
       else if (b[i] != '\r') line += b[i];
     }
   }
@@ -74,6 +76,7 @@ static void onLinkEvent(const char* ev, int a, int b) {
 
 // BOOT button pressed for 1 s within 10 s after start: WLAN, Bluetooth and access point back on.
 static void rescueCheck() {
+#if !CONFIG_DC192_EMULATOR   // there the button always counts as pressed
   static uint32_t downSince = 0;
   static bool done = false;
   if (done || millis() > 10000) return;
@@ -81,6 +84,7 @@ static void rescueCheck() {
     if (!downSince) downSince = millis();
     else if (millis() - downSince > 1000) { cfgRescue(); blog("BOOT-Taste: WLAN und Bluetooth wieder an"); done = true; scheduleRestart(200); }
   } else downSince = 0;
+#endif
 }
 
 static void setup() {
@@ -135,7 +139,8 @@ static void loop() {
   if (netUp()) { httpPoll(); livePoll(busy); }
   netWatch(busy);
   rescueCheck();
-  if (millis() - readyMs > 15000) fwConfirm();
+  if (netReached() || bleWas) g_reached = true;
+  if (g_reached && millis() - readyMs > 15000) fwConfirm();
   if (restartDue()) esp_restart();
   delayMs(1);
 }

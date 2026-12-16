@@ -11,7 +11,8 @@ size_t otaPos();                             // bytes written so far
 const Str& otaError();
 
 // The bootloader returns to the previous firmware if a freshly installed one restarts before it has confirmed itself.
-// Called once the bridge has run for a while, and before everything that restarts it on purpose.
+// Called once the bridge has run for a while and an app has reached it, and before everything that restarts it on
+// purpose. So if an update leaves the bridge unreachable, unplugging it brings the previous firmware back.
 void fwConfirm();
 
 void scheduleRestart(uint32_t ms = 600);
