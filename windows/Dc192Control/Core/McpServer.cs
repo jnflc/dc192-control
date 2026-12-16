@@ -19,7 +19,7 @@ namespace Dc192Control.Core;
 public sealed class McpServer : IDisposable
 {
     public const int DefaultPort = 19210;
-    private const string Version = "1.17.0";
+    private const string Version = "1.18.0";
     private const string Modern = "2026-07-28";
     private static readonly string[] Legacy = { "2025-11-25", "2025-06-18", "2025-03-26" };
     private const string MetaVersion = "io.modelcontextprotocol/protocolVersion";

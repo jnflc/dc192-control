@@ -78,13 +78,16 @@ jobs:
           KEY=$(openssl rand -hex 24)
           SIMCTL_CHILD_DC192_MCP_TOKEN=$KEY xcrun simctl launch "$ID" de.dc192.control
           sleep 15
-          xcrun simctl io "$ID" screenshot screen.png || true
           python3 tools/test_mcp.py http://127.0.0.1:19210/mcp "$KEY"
+          xcrun simctl shutdown "$ID"
+      - name: Screenshots of all pages
+        if: always()
+        run: python3 tools/ios_screens.py ios/build/Build/Products/Debug-iphonesimulator/DC192.app screens
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-mcp-test
-          path: screen.png
+          name: ios-screens
+          path: screens
 
   windows:
     runs-on: windows-latest

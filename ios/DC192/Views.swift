@@ -19,17 +19,15 @@ struct DC192App: App {
 }
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case scenes = "Szenen", devices = "Geräte", control = "Live", chases = "Chases", console = "Pult", connection = "Bridge", help = "Hilfe"
+    case devices = "Geräte", scenes = "Szenen", chases = "Chases", control = "Live", console = "Pult"
     var id: String { rawValue }
     var icon: String {
         switch self {
-        case .scenes: return "square.grid.2x2"
         case .devices: return "lightbulb.2"
-        case .control: return "pianokeys"
+        case .scenes: return "square.grid.2x2"
         case .chases: return "repeat"
-        case .console: return "gearshape"
-        case .connection: return "antenna.radiowaves.left.and.right"
-        case .help: return "questionmark.circle"
+        case .control: return "pianokeys"
+        case .console: return "slider.horizontal.3"
         }
     }
 }
@@ -39,6 +37,7 @@ struct ContentView: View {
     @EnvironmentObject var access: McpAccess
     @Environment(\.scenePhase) private var scenePhase
     @SceneStorage("section") private var selection: AppSection = .scenes
+    @State private var consolePath: [ConsoleRoute] = []
 
     var body: some View {
         TabView(selection: $selection) {
@@ -46,182 +45,58 @@ struct ContentView: View {
             Tab(AppSection.scenes.rawValue, systemImage: AppSection.scenes.icon, value: .scenes) { NavigationStack { ScenesView() } }
             Tab(AppSection.chases.rawValue, systemImage: AppSection.chases.icon, value: .chases) { NavigationStack { ChasesView() } }
             Tab(AppSection.control.rawValue, systemImage: AppSection.control.icon, value: .control) { NavigationStack { ControlView() } }
-            Tab(AppSection.console.rawValue, systemImage: AppSection.console.icon, value: .console) { NavigationStack { ConsoleSettingsView() } }
-            Tab(AppSection.connection.rawValue, systemImage: AppSection.connection.icon, value: .connection) { NavigationStack { ConnectionView() } }
-            Tab(AppSection.help.rawValue, systemImage: AppSection.help.icon, value: .help) { NavigationStack { HelpView() } }
+            Tab(AppSection.console.rawValue, systemImage: AppSection.console.icon, value: .console) { NavigationStack(path: $consolePath) { ConsoleView() } }
         }
         .tabViewStyle(.sidebarAdaptable)
-        .sheet(isPresented: $state.transferRunning) { TransferSheet().environmentObject(state) }
+        .sheet(isPresented: Binding(get: { state.transferRunning || state.confirmSend }, set: { if !$0 { state.confirmSend = false } })) {
+            ConsoleSheet().environmentObject(state)
+        }
         .alert("DC-192", isPresented: Binding(get: { state.message != nil }, set: { if !$0 { state.message = nil } })) {
             Button("OK", role: .cancel) { state.message = nil }
         } message: { Text(state.message ?? "") }
         .background { ConsoleDialogs() }
         .task { await state.autoConnect() }
-        .onAppear { KeyboardDismisser.shared.install(); access.setActive(scenePhase != .background) }
+        .onAppear {
+            KeyboardDismisser.shared.install()
+            access.setActive(scenePhase != .background)
+            #if DEBUG
+            openPageForScreenshot()
+            #endif
+        }
+        .onChange(of: state.openConnection) { _, open in
+            guard open else { return }
+            state.openConnection = false
+            show(.connection)
+        }
         .onChange(of: scenePhase) { _, phase in
             access.setActive(phase != .background)
             // Coming back from the background: the Bluetooth link is usually gone.
             if phase == .active { if state.mode == .ble { state.startReconnect() } else { Task { await state.refreshStatus() } } }
         }
     }
-}
 
-// MARK: - Console menu
-
-/// Reading and writing the console, the same on every page.
-struct ConsoleMenu: View {
-    @ObservedObject var state: AppState
-
-    var body: some View {
-        Menu {
-            Button("Vom Pult lesen", systemImage: "arrow.down.circle") { state.readFromConsole() }
-            Button("An Pult senden", systemImage: "arrow.up.circle") { state.confirmSend = true }
-            Button("Letztes Abbild aus der Bridge", systemImage: "clock.arrow.circlepath") { state.confirmLoadBridge = true }
-            Divider()
-            Button("Datei öffnen", systemImage: "folder") { state.importingFile = true }
-            Button("Datei sichern", systemImage: "square.and.arrow.up") { state.exportingFile = true }
-        } label: { Label("Pult und Datei", systemImage: "arrow.up.arrow.down.circle") }
-    }
-}
-
-/// Dialogs of the console menu. Each sits on its own empty view: several of them on one view do not all work,
-/// and pages with file dialogs of their own (devices) stay independent.
-struct ConsoleDialogs: View {
-    @EnvironmentObject var state: AppState
-
-    var body: some View {
-        ZStack {
-            Color.clear
-                .fileImporter(isPresented: $state.importingFile, allowedContentTypes: [.data]) { state.importFile($0) }
-            Color.clear
-                .fileExporter(isPresented: $state.exportingFile, document: BinDocument(bytes: state.image.data), contentType: .data,
-                              defaultFilename: "dc192.bin") { _ in }
-            Color.clear
-                .alert("An Pult senden?", isPresented: $state.confirmSend) {
-                    Button("Senden", role: .destructive) { state.sendToConsole() }
-                    Button("Abbrechen", role: .cancel) { }
-                } message: {
-                    Text("Überschreibt den GESAMTEN Pult-Speicher. Das Pult hört danach auf MIDI-Kanal \(state.image.midiChannel).\n\nVorher: Schalter auf DMX, Pult aus, FIXTURE 2 + FIXTURE 3 + SCENE 2 gedrückt halten und einschalten – „rEAd“ blinkt.")
-                }
-            Color.clear
-                .alert("Letztes Abbild laden?", isPresented: $state.confirmLoadBridge) {
-                    Button("Laden") { state.loadFromBridge() }
-                    Button("Abbrechen", role: .cancel) { }
-                } message: {
-                    Text("Die Bridge hebt das zuletzt gelesene oder gesendete Abbild auf. Es ersetzt den Stand in dieser App. Änderungen, die du seitdem direkt am Pult gemacht hast, sind darin nicht enthalten.")
-                }
-        }
-    }
-}
-
-// MARK: - Console settings
-
-struct ConsoleSettingsView: View {
-    @EnvironmentObject var state: AppState
-    @State private var confirmClear = false
-
-    var body: some View {
-        Form {
-            Section {
-                Picker("MIDI-Kanal", selection: $state.image.midiChannel) {
-                    ForEach(1...16, id: \.self) { Text("\($0)").tag($0) }
-                }
-                Picker("FADE TIME wirkt auf", selection: $state.image.fadeAll) {
-                    Text("alle Kanäle (ALL)").tag(true)
-                    Text("nur Pan und Tilt (ONLY)").tag(false)
-                }
-            } footer: {
-                Text("Diese Einstellungen gehören zum Pult-Speicher. Lies zuerst das Pult, ändere sie hier und sende dann den ganzen Stand mit „An Pult senden“ zurück. Erst danach gelten sie am Pult.")
-            }
-            Section {
-                ForEach(0..<Dc192Image.fixtures, id: \.self) { f in
-                    NavigationLink { JoystickView(fixture: f) } label: {
-                        LabeledContent("FIXTURE \(f + 1)", value: summary(f))
-                    }
-                }
-                Button("Alle Zuordnungen löschen", role: .destructive) { confirmClear = true }
-            } header: {
-                Text("Joystick")
-            } footer: {
-                Text("Welche Kanäle der Joystick bewegt, je FIXTURE-Taste am Pult.")
-            }
-            Section {
-                NavigationLink { McpView() } label: { Label("KI-Zugriff", systemImage: "sparkles") }
-            } footer: {
-                Text("Lässt ein KI-Programm auf deinem Computer Szenen in dieser App erstellen.")
-            }
-        }
-        .navigationTitle("Pult-Einstellungen")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) { ConsoleMenu(state: state) }
-        }
-        .alert("Alle Joystick-Zuordnungen löschen?", isPresented: $confirmClear) {
-            Button("Löschen", role: .destructive) {
-                var img = state.image
-                for f in 0..<Dc192Image.fixtures { img.clearJoystick(f) }
-                state.image = img
-            }
-            Button("Abbrechen", role: .cancel) { }
-        }
+    private func show(_ route: ConsoleRoute) {
+        selection = .console
+        consolePath = [route]
     }
 
-    private func summary(_ f: Int) -> String {
-        let parts = Dc192Image.JoystickAxis.allCases.compactMap { axis -> String? in
-            let a = state.image.joystick(f, axis)
-            if a.coarse == 0 && a.fine == 0 { return nil }
-            var s = axis.rawValue
-            if a.coarse > 0 { s += " \(a.coarse)" }
-            if a.fine > 0 { s += " fein \(a.fine)" }
-            return a.reverse ? s + " umgekehrt" : s
-        }
-        return parts.isEmpty ? "–" : parts.joined(separator: " · ")
-    }
-}
-
-struct JoystickView: View {
-    @EnvironmentObject var state: AppState
-    let fixture: Int
-
-    var body: some View {
-        Form {
-            ForEach(Dc192Image.JoystickAxis.allCases) { axis in
-                let a = state.image.joystick(fixture, axis)
-                Section {
-                    channelPicker("Kanal", binding(axis, \.coarse))
-                    channelPicker("Feinkanal (16 Bit)", binding(axis, \.fine))
-                    Toggle("Umgekehrt", isOn: binding(axis, \.reverse))
-                        .disabled(a.coarse == 0 && a.fine == 0)
-                } header: {
-                    Text(axis.rawValue)
-                } footer: {
-                    if state.image.hasBothDirections(fixture, axis) {
-                        Text("Am Pult ist zusätzlich eine umgekehrte Zuordnung gespeichert. Wenn du hier etwas änderst, entfällt sie.")
-                    }
-                }
-            }
-        }
-        .navigationTitle("FIXTURE \(fixture + 1)")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) { ConsoleMenu(state: state) }
+    #if DEBUG
+    /// Simulator screenshots: DC192_PAGE opens a page directly.
+    private func openPageForScreenshot() {
+        switch ProcessInfo.processInfo.environment["DC192_PAGE"] {
+        case "devices": selection = .devices
+        case "scenes": selection = .scenes
+        case "chases": selection = .chases
+        case "live": selection = .control
+        case "console": selection = .console
+        case "connection": show(.connection)
+        case "help": show(.help)
+        case "send": state.confirmSend = true
+        case "nobridge": state.requestSend()
+        default: break
         }
     }
-
-    private func channelPicker(_ title: String, _ value: Binding<Int>) -> some View {
-        Picker(title, selection: value) {
-            Text("–").tag(0)
-            ForEach(1...Dc192Image.channelsPerFixture, id: \.self) { c in
-                Text("\(c) (DMX \(fixture * Dc192Image.channelsPerFixture + c))").tag(c)
-            }
-        }
-    }
-
-    private func binding<T>(_ axis: Dc192Image.JoystickAxis, _ key: WritableKeyPath<Dc192Image.JoystickAssignment, T>) -> Binding<T> {
-        Binding(get: { state.image.joystick(fixture, axis)[keyPath: key] }, set: { v in
-            var a = state.image.joystick(fixture, axis)
-            a[keyPath: key] = v
-            state.image.setJoystick(fixture, axis, a)
-        })
-    }
+    #endif
 }
 
 // MARK: - Scenes
@@ -230,6 +105,7 @@ struct ScenesView: View {
     @EnvironmentObject var state: AppState
     @State private var editTarget: DeviceEditTarget?
     @State private var showFree = false
+    @State private var confirmZero = false
 
     var body: some View {
         ScrollView {
@@ -261,41 +137,95 @@ struct ScenesView: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("Szenen")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("Szene kopieren", systemImage: "doc.on.doc") { state.clipboard = state.image.scene(state.sceneIndex) }
-                    Button("Szene einfügen", systemImage: "doc.on.clipboard") { if let c = state.clipboard { state.image.setScene(state.sceneIndex, c) } }
-                        .disabled(state.clipboard == nil)
-                    Divider()
-                    Button("Alle Kanäle auf 0", systemImage: "eraser", role: .destructive) { state.image.clearScene(state.sceneIndex) }
-                } label: { Label("Szene", systemImage: "square.on.square") }
-            }
-            ToolbarItem(placement: .primaryAction) { ConsoleMenu(state: state) }
+        .toolbar { ConsoleToolbar(state: state) }
+        .confirmationDialog("\(Dc192Image.sceneName(state.sceneIndex)): alle Kanäle auf 0?", isPresented: $confirmZero, titleVisibility: .visible) {
+            Button("Alle auf 0", role: .destructive) { state.image.clearScene(state.sceneIndex) }
         }
         .sheet(item: $editTarget) { t in DeviceEditor(draft: t.device, isNew: t.isNew).environmentObject(state) }
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Picker("Bank", selection: $state.bank) {
-                    ForEach(0..<Dc192Image.banks, id: \.self) { Text("Bank \($0 + 1)").tag($0) }
-                }
-                .pickerStyle(.menu)
-                .fixedSize()
-                Spacer(minLength: 0)
-                allColor
+        VStack(alignment: .leading, spacing: 14) {
+            Picker("Bank", selection: $state.bank) {
+                ForEach(0..<Dc192Image.banks, id: \.self) { b in Text("Bank \(b + 1) · \(bankSummary(b))").tag(b) }
             }
-            Picker("Szene", selection: $state.scene) {
-                ForEach(0..<Dc192Image.scenesPerBank, id: \.self) { s in
-                    Text(state.image.isRecorded(Dc192Image.sceneIndex(bank: state.bank, scene: s)) ? "\(s + 1)" : "\(s + 1)·").tag(s)
+            .pickerStyle(.menu)
+            .buttonStyle(.bordered)
+            .fixedSize()
+            HStack(spacing: 6) {
+                ForEach(0..<Dc192Image.scenesPerBank, id: \.self) { sceneButton($0) }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { allColor; sceneActions }
+                VStack(alignment: .leading, spacing: 10) {
+                    allColor
+                    HStack(spacing: 10) { sceneActions }
                 }
             }
-            .pickerStyle(.segmented)
-            Text(Dc192Image.sceneName(state.sceneIndex) + (state.image.isRecorded(state.sceneIndex) ? "" : " – im Pult leer, wird beim Bearbeiten angelegt"))
-                .font(.footnote).foregroundStyle(.secondary)
+            if !state.image.isRecorded(state.sceneIndex) {
+                Text("Diese Szene ist noch leer. Sie wird angelegt, sobald du etwas einstellst.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private func bankSummary(_ b: Int) -> String {
+        let n = (0..<Dc192Image.scenesPerBank).filter { state.image.isRecorded(Dc192Image.sceneIndex(bank: b, scene: $0)) }.count
+        return n == 0 ? "leer" : n == 1 ? "1 Szene" : "\(n) Szenen"
+    }
+
+    @ViewBuilder private var sceneActions: some View {
+        Button("Kopieren") { state.clipboard = state.image.scene(state.sceneIndex) }.buttonStyle(.bordered)
+        Button("Einfügen") { if let c = state.clipboard { state.image.setScene(state.sceneIndex, c) } }
+            .buttonStyle(.bordered).disabled(state.clipboard == nil)
+        Button("Alle auf 0", role: .destructive) { confirmZero = true }.buttonStyle(.bordered)
+    }
+
+    /// Number and colours of a scene, so that it can be found without opening it.
+    private func sceneButton(_ s: Int) -> some View {
+        let index = Dc192Image.sceneIndex(bank: state.bank, scene: s)
+        let recorded = state.image.isRecorded(index)
+        let selected = state.scene == s
+        return Button { state.scene = s } label: {
+            VStack(spacing: 5) {
+                Text("\(s + 1)").font(.headline)
+                Group {
+                    if recorded {
+                        HStack(spacing: 2) {
+                            ForEach(Array(preview(index).enumerated()), id: \.offset) { _, c in
+                                RoundedRectangle(cornerRadius: 3).fill(c)
+                                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.5), lineWidth: 0.5))
+                            }
+                        }
+                    } else {
+                        Text("leer").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(height: 12)
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .background(selected ? Color.accentColor.opacity(0.22) : Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 12))
+            .overlay { if selected { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 2) } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Szene \(s + 1)" + (recorded ? "" : ", leer"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// Colours of the first few light segments, darkened by their dimmer.
+    private func preview(_ index: Int) -> [Color] {
+        let scene = state.image.scene(index)
+        var out: [Color] = []
+        for d in state.colorDevices.sorted(by: { $0.address < $1.address }) {
+            let dim = FixtureProfile.dimmer(scene, base: d.base, roles: d.roles)
+            for seg in FixtureProfile.segments(d.roles) where out.count < 4 {
+                let c = FixtureProfile.color(scene, base: d.base, roles: d.roles, segment: seg)
+                out.append(Color(red: c.r * dim, green: c.g * dim, blue: c.b * dim))
+            }
+        }
+        return out
     }
 
     @ViewBuilder private var allColor: some View {
@@ -381,25 +311,6 @@ struct ColorChooser: View {
     }
 }
 
-// MARK: - Transfer
-
-struct TransferSheet: View {
-    @EnvironmentObject var state: AppState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(state.transferTitle).font(.title2.bold())
-            Text(state.transferText)
-            ProgressView(value: state.transferProgress)
-            Text(state.transferStatus).foregroundStyle(.secondary)
-            HStack { Spacer(); Button("Abbrechen", role: .cancel) { state.cancelTransfer() }.buttonStyle(.bordered) }
-        }
-        .padding(24)
-        .interactiveDismissDisabled()
-        .presentationDetents([.medium])
-    }
-}
-
 // MARK: - Live control
 
 struct ControlView: View {
@@ -415,19 +326,12 @@ struct ControlView: View {
 
     var body: some View {
         Form {
-            Section {
-                Picker("Ausgang", selection: $destName) {
-                    Text("Bridge (DIN-MIDI am ESP32)").tag("")
-                    ForEach(midi.destinations) { Text($0.name).tag($0.name) }
+            if destName.isEmpty && state.status == nil {
+                Section {
+                    Button { state.openConnection = true } label: {
+                        Label("Keine Verbindung zur Bridge. Die Tasten wirken erst, wenn sie verbunden ist.", systemImage: "exclamationmark.triangle")
+                    }
                 }
-                Stepper("Kanal \(channel)", value: $channel, in: 1...16)
-                if destName.isEmpty && state.mode != .ble {
-                    Text(live ? "Live-Modus aktiv: kurze Verzögerung, Bluetooth der Bridge pausiert."
-                              : "Live-Modus nicht aktiv (braucht Bridge-Firmware 3.4 und keine verbundene Bluetooth-App).")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            } footer: {
-                Text("Das Pult nimmt MIDI am DIN-Eingang MIDI IN an, wenn der Schalter auf DMX steht. Ausgang: ein MIDI-Interface an MIDI IN des Pults oder die Bridge.")
             }
             Section("Bänke") { grid(count: 30, cols: 10) { Dc192Midi.bank($0) } }
             Section("Szenen") { grid(count: 8, cols: 8) { Dc192Midi.scene($0) } }
@@ -440,6 +344,21 @@ struct ControlView: View {
                 }
             } footer: {
                 Text("Ein Chase läuft nur mit „Auto“ von selbst weiter. Das Tempo bestimmt der SPEED-Regler am Pult (bis 10 Minuten je Step).")
+            }
+            Section {
+                Picker("Ausgang", selection: $destName) {
+                    Text("Bridge (DIN-MIDI am ESP32)").tag("")
+                    ForEach(midi.destinations) { Text($0.name).tag($0.name) }
+                }
+                Stepper("Kanal \(channel)", value: $channel, in: 1...16)
+                Button("MIDI-Geräte neu suchen", systemImage: "arrow.clockwise") { midi.refresh() }
+                if destName.isEmpty && state.mode != .ble {
+                    Text(live ? "Live-Modus aktiv: kurze Verzögerung, Bluetooth der Bridge pausiert."
+                              : "Live-Modus nicht aktiv (braucht Bridge-Firmware 3.4 und keine verbundene Bluetooth-App).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } header: { Text("MIDI-Verbindung zum Pult") } footer: {
+                Text("Das Pult nimmt MIDI am DIN-Eingang MIDI IN an, wenn der Schalter auf DMX steht. Ausgang: ein MIDI-Interface an MIDI IN des Pults oder die Bridge.")
             }
             Section {
                 Picker("Eingang", selection: $sourceName) {
@@ -462,12 +381,7 @@ struct ControlView: View {
             }
             LiveLink.close()
         }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { midi.refresh() } label: { Label("Aktualisieren", systemImage: "arrow.clockwise") }
-            }
-            ToolbarItem(placement: .primaryAction) { ConsoleMenu(state: state) }
-        }
+        .toolbar { ConsoleToolbar(state: state) }
     }
 
     private func send(_ note: Int) { state.sendNote(note, channel: channel, midi: midi, destination: destination) }
@@ -509,9 +423,7 @@ struct ChasesView: View {
             }
         }
         .navigationTitle("Chases")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) { ConsoleMenu(state: state) }
-        }
+        .toolbar { ConsoleToolbar(state: state) }
     }
 }
 
@@ -521,6 +433,7 @@ struct ChaseEditorView: View {
     @State private var bank = 0
     @State private var scene = 0
     @State private var confirmClear = false
+    @State private var editMode = EditMode.inactive
 
     private var steps: [Int] { state.image.chaseSteps(chase) }
 
@@ -579,19 +492,25 @@ struct ChaseEditorView: View {
                 .onMove { from, to in var s = steps; s.move(fromOffsets: from, toOffset: to); save(s) }
                 .onDelete { idx in var s = steps; s.remove(atOffsets: idx); save(s) }
             } header: {
-                Text(steps.count == 1 ? "1 Step" : "\(steps.count) Steps")
-            } footer: {
-                Text("Wischen zum Löschen, „Bearbeiten“ zum Verschieben.")
+                HStack {
+                    Text(steps.count == 1 ? "1 Step" : "\(steps.count) Steps")
+                    Spacer()
+                    if !steps.isEmpty {
+                        Button(editMode.isEditing ? "Fertig" : "Verschieben und löschen") {
+                            withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+                        }
+                        .font(.body)
+                        .textCase(nil)
+                    }
+                }
+            }
+            if !steps.isEmpty {
+                Section { Button("Chase leeren", role: .destructive) { confirmClear = true } }
             }
         }
         .navigationTitle("Chase \(chase + 1)")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) { ConsoleMenu(state: state) }
-            ToolbarItem(placement: .primaryAction) { EditButton() }
-            ToolbarItem(placement: .secondaryAction) {
-                Button("Chase leeren", role: .destructive) { confirmClear = true }.disabled(steps.isEmpty)
-            }
-        }
+        .environment(\.editMode, $editMode)
+        .toolbar { ConsoleToolbar(state: state) }
         .confirmationDialog("Chase \(chase + 1) leeren?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Alle \(steps.count) Steps entfernen", role: .destructive) { save([]) }
         } message: {
@@ -662,9 +581,7 @@ struct ConnectionView: View {
         }
         .keyboardDoneButton()
         .navigationTitle("Bridge")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) { ConsoleMenu(state: state) }
-        }
+        .toolbar { ConsoleToolbar(state: state) }
         .onAppear { if state.mode == .wifi { browser.start() } }
         .onDisappear { browser.stop(); state.ble.stopScan() }
         .onChange(of: state.mode) { _, m in
@@ -979,7 +896,7 @@ struct BridgeSettingsView: View {
             state.message = "Gespeichert, Bridge neu gestartet und wieder verbunden."
             await load()
         } else {
-            state.message = "Die Bridge ist neu gestartet. Automatisch wiederverbinden hat nicht geklappt – bitte auf der Seite „Bridge“ neu verbinden."
+            state.message = "Die Bridge ist neu gestartet. Automatisch wiederverbinden hat nicht geklappt – bitte unter „Pult“ → „Bridge“ neu verbinden."
             dismiss()
         }
     }
@@ -1009,15 +926,20 @@ struct DiagnosticsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
         }
-        .navigationTitle("Diagnose")
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
+        .safeAreaInset(edge: .top) {
+            HStack(spacing: 10) {
+                Button("Aktualisieren") { Task { await load() } }.disabled(loading)
+                Button("Kopieren") { UIPasteboard.general.string = fullText; state.message = "Diagnose kopiert." }
+                ShareLink("Teilen", item: fullText)
                 if loading { ProgressView() }
-                Button { Task { await load() } } label: { Label("Aktualisieren", systemImage: "arrow.clockwise") }
-                Button { UIPasteboard.general.string = fullText; state.message = "Diagnose kopiert." } label: { Label("Kopieren", systemImage: "doc.on.doc") }
-                ShareLink(item: fullText) { Label("Teilen", systemImage: "square.and.arrow.up") }
+                Spacer(minLength: 0)
             }
+            .buttonStyle(.bordered)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(.bar)
         }
+        .navigationTitle("Diagnose")
         .task { await load() }
     }
 
@@ -1046,13 +968,13 @@ struct HelpView: View {
         ("Pult lesen", [
             "Schalter auf DMX, Pult aus.",
             "FIXTURE 2 + FIXTURE 3 + SCENE 1 halten und einschalten – „rEAd“ erscheint.",
-            "Oben rechts auf jeder Seite: „Pult und Datei“ → „Vom Pult lesen“.",
+            "Oben rechts auf jeder Seite: „Übertragen“ → „Vom Pult lesen“.",
             "SCENE 7 + SCENE 8 einmal zusammen drücken und warten, bis „101“ erscheint (etwa 40 Sekunden).",
         ]),
         ("Pult schreiben", [
-            "Schalter auf DMX, Pult aus.",
-            "FIXTURE 2 + FIXTURE 3 + SCENE 2 halten und einschalten – „rEAd“ blinkt.",
-            "„Pult und Datei“ → „An Pult senden“. Das Pult zeigt „reCe“, dann „101“.",
+            "Oben rechts „Übertragen“ → „An Pult senden“. Die App zeigt dir die Schritte am Pult.",
+            "Schalter auf DMX, Pult aus. FIXTURE 2 + FIXTURE 3 + SCENE 2 halten und einschalten – „rEAd“ blinkt.",
+            "„Jetzt senden“ tippen. Das Pult zeigt „reCe“, dann „101“.",
             "Pult aus- und wieder einschalten.",
         ]),
     ]
@@ -1079,18 +1001,18 @@ struct HelpView: View {
                 Text("Mehrteilige Geräte wie eine Multibar (ein DMX-Anschluss, mehrere Scheinwerfer, gemeinsamer Speed-Regler): „Mehrteiliges Gerät“ legt jedes Teil als eigenes Gerät an und die gemeinsamen Kanäle als Gerät „Steuerung“, alle in einer Gruppe. In den Szenen stehen sie zusammen in einer Karte. Über „Gruppe“ im Gerät fasst du auch vorhandene Geräte zusammen.")
             }
             Section("Szenen") {
-                Text("30 Bänke × 8 Szenen mit je 192 DMX-Kanälen. „3·“ heißt: Szene im Pult leer. Die App speichert automatisch; jede gelesene Sicherung liegt in der Dateien-App unter „DC-192“.")
+                Text("30 Bänke × 8 Szenen mit je 192 DMX-Kanälen. Unter jeder Nummer siehst du die Farben der Szene oder „leer“. Ein orangefarbener Punkt an „Übertragen“ heißt: Du hast Änderungen, die noch nicht am Pult sind. Die App speichert automatisch; jede gelesene Sicherung liegt in der Dateien-App unter „DC-192“.")
             }
             Section("Pult-Einstellungen") {
                 Text("Auf der Seite „Pult“ stehen MIDI-Kanal, Wirkung von FADE TIME und die Joystick-Zuordnung. Sie gelten am Pult erst nach „An Pult senden“. Nach dem Lesen und Senden übernimmt die Live-Seite den MIDI-Kanal des Pults.")
-                Text("„Letztes Abbild aus der Bridge“ lädt, was zuletzt gelesen oder gesendet wurde, ohne das Pult in den Lesemodus zu bringen.")
+                Text("„Letztes Abbild aus der Bridge laden“ holt, was zuletzt gelesen oder gesendet wurde, ohne das Pult in den Lesemodus zu bringen.")
             }
             Section("KI-Zugriff") {
                 Text("Ein KI-Programm auf deinem Computer kann hier Szenen erstellen, wenn es MCP über HTTP unterstützt. Einrichten: „Pult“ → „KI-Zugriff“ einschalten und Adresse und Schlüssel im KI-Programm eintragen. iPad und Computer müssen im selben WLAN sein, und diese App muss geöffnet bleiben.")
                 Text("Die KI ändert nur den Stand in dieser App, und du kannst jede Änderung zurücknehmen. Das Senden an das Pult bestätigst du immer selbst. Was die KI liest (Geräte, Szenen, Einstellungen), geht an den Anbieter deines KI-Programms.")
             }
             Section("Bridge-Firmware") {
-                Text("Die App bringt die passende Bridge-Firmware mit. Auf der Seite „Bridge“ unter „Firmware“ siehst du, welche Version in der Bridge läuft, und spielst die neue per WLAN (etwa 20 Sekunden) oder Bluetooth (2 bis 4 Minuten) auf. Danach startet die Bridge neu und die App verbindet sich wieder; die Einstellungen bleiben erhalten.")
+                Text("Die App bringt die passende Bridge-Firmware mit. Unter „Pult“ → „Bridge“ → „Firmware“ siehst du, welche Version in der Bridge läuft, und spielst die neue per WLAN (etwa 20 Sekunden) oder Bluetooth (2 bis 4 Minuten) auf. Danach startet die Bridge neu und die App verbindet sich wieder; die Einstellungen bleiben erhalten.")
                 Text("Bricht die Übertragung ab, läuft die bisherige Firmware weiter. Firmware vor 3.3 kann sich noch nicht selbst aktualisieren: einmal per USB-Kabel am PC flashen (Anleitung in der Hilfe der Windows-App).")
             }
             Section("Live-Steuerung (MIDI)") {
@@ -1098,8 +1020,6 @@ struct HelpView: View {
             }
         }
         .navigationTitle("Hilfe")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) { ConsoleMenu(state: state) }
-        }
+        .toolbar { ConsoleToolbar(state: state) }
     }
 }

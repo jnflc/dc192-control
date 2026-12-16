@@ -94,10 +94,46 @@ final class AppState: ObservableObject {
     @Published var exportingFile = false
     @Published var confirmSend = false
     @Published var confirmLoadBridge = false
+    @Published var confirmRead = false
+    @Published var noBridge = false
+    /// Asks ContentView to show the bridge page.
+    @Published var openConnection = false
+
+    /// What the console holds as far as this app knows: the last image read or sent.
+    enum SyncState { case unknown, same, changed }
+    @Published private var consoleImage: [UInt8]?
+    private static var consoleCopy: URL { URL.applicationSupportDirectory.appendingPathComponent("pultstand.bin") }
+    var syncState: SyncState { consoleImage.map { $0 == image.data ? .same : .changed } ?? .unknown }
+
+    private func markSynced(_ bytes: [UInt8]) {
+        consoleImage = bytes
+        try? FileManager.default.createDirectory(at: URL.applicationSupportDirectory, withIntermediateDirectories: true)
+        try? Data(bytes).write(to: AppState.consoleCopy, options: .atomic)
+    }
+
+    /// Without a bridge it says so at once, instead of starting a transfer that fails.
+    private func withBridge(_ action: @escaping @MainActor () -> Void) {
+        if status != nil { action(); return }
+        if statusError != nil { noBridge = true; return }
+        Task {
+            await refreshStatus()
+            if status != nil { action() } else { noBridge = true }
+        }
+    }
+
+    func requestRead() {
+        withBridge {
+            let unsent = self.syncState == .changed || (self.syncState == .unknown && self.image.recordedSceneCount > 0)
+            if unsent { self.confirmRead = true } else { self.readFromConsole() }
+        }
+    }
+
+    func requestSend() { withBridge { self.confirmSend = true } }
+    func requestLoadBridge() { withBridge { self.confirmLoadBridge = true } }
 
     // transfer sheet
     @Published var transferTitle = ""
-    @Published var transferText = ""
+    @Published var transferSteps: [String] = []
     @Published var transferProgress = 0.0
     @Published var transferStatus = ""
     @Published var transferRunning = false
@@ -125,6 +161,7 @@ final class AppState: ObservableObject {
         } else {
             image = Dc192Image()
         }
+        consoleImage = (try? Data(contentsOf: AppState.consoleCopy)).map { [UInt8]($0) }
     }
 
     private func scheduleSave() {
@@ -300,7 +337,7 @@ final class AppState: ObservableObject {
     /// Loads the image the bridge kept from the last read or send (firmware 3.6+ keeps it without power).
     func loadFromBridge() {
         transferTitle = "Letztes Abbild laden"
-        transferText = "Das Pult muss dafür nicht im Lesemodus sein."
+        transferSteps = ["Das Pult muss dafür nicht im Lesemodus sein."]
         runTransfer { state, progress in
             let b = state.bridge
             guard try await b.status().image_valid else {
@@ -317,7 +354,11 @@ final class AppState: ObservableObject {
 
     func readFromConsole() {
         transferTitle = "Pult-Speicher lesen"
-        transferText = "1. Schalter MIDI/DMX auf DMX, Pult ausschalten.\n2. FIXTURE 2 + FIXTURE 3 + SCENE 1 gedrückt halten und einschalten – im Display steht „rEAd“.\n3. SCENE 7 + SCENE 8 einmal zusammen drücken und warten, bis „101“ erscheint (etwa 40 Sekunden)."
+        transferSteps = [
+            "Schalter MIDI/DMX auf DMX, Pult ausschalten.",
+            "FIXTURE 2 + FIXTURE 3 + SCENE 1 gedrückt halten und einschalten. Im Display steht „rEAd“.",
+            "SCENE 7 + SCENE 8 einmal zusammen drücken und warten, bis „101“ erscheint (etwa 40 Sekunden).",
+        ]
         runTransfer { state, progress in
             let b = state.bridge
             try await b.resetReceive()
@@ -325,7 +366,7 @@ final class AppState: ObservableObject {
             await MainActor.run {
                 let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
                 try? Data(bytes).write(to: AppState.documents.appendingPathComponent("sicherung_\(stamp).bin"))
-                _ = state.load(bytes: bytes)
+                if state.load(bytes: bytes) { state.markSynced(state.image.data) }
                 state.adoptMidiChannel()
                 state.message = "Pult gelesen: \(state.image.recordedSceneCount) Szenen belegt, MIDI-Kanal \(state.image.midiChannel). Sicherung in „Dateien“ abgelegt. Pult jetzt aus- und wieder einschalten."
             }
@@ -334,13 +375,14 @@ final class AppState: ObservableObject {
 
     func sendToConsole() {
         transferTitle = "An Pult senden"
-        transferText = "Das Pult zeigt „reCe“, solange Daten ankommen, und am Ende „101“. Danach aus- und wieder einschalten."
+        transferSteps = ["Das Pult zeigt „reCe“, solange Daten ankommen, und am Ende „101“. Danach aus- und wieder einschalten."]
         let bytes = image.data
         let channel = image.midiChannel
         runTransfer { state, progress in
             try await state.bridge.sendToConsole(bytes, progress: progress)
             await MainActor.run {
                 UserDefaults.standard.set(channel, forKey: "midiChannel")
+                state.markSynced(bytes)
                 state.message = "Gesendet. Das Pult sollte „101“ zeigen."
             }
         }

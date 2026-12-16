@@ -306,7 +306,7 @@ struct DevicesView: View {
                 ContentUnavailableView {
                     Label("Noch keine Geräte", systemImage: "lightbulb.2")
                 } description: {
-                    Text("Lege deine Scheinwerfer an: Name, DMX-Startadresse und welche Kanäle was bedeuten. Danach stellst du unter „Szenen“ Farbe und Helligkeit ein statt einzelner Kanäle. Eine Geräteliste aus der Windows-App übernimmst du über „Teilen“ → „Importieren“.")
+                    Text("Lege deine Scheinwerfer an: Name, DMX-Startadresse und welche Kanäle was bedeuten. Danach stellst du unter „Szenen“ Farbe und Helligkeit ein statt einzelner Kanäle. Eine Geräteliste aus der Windows-App übernimmst du über „Geräteliste importieren“.")
                 } actions: {
                     Button("Gerät hinzufügen") { add() }.buttonStyle(.borderedProminent)
                 }
@@ -318,8 +318,14 @@ struct DevicesView: View {
                     }
                     .onDelete { state.devices.remove(atOffsets: $0) }
                 } footer: {
-                    Text("Wischen zum Löschen. Die Geräte gelten für alle Szenen; die Werte selbst liegen im Pult-Speicher.")
+                    Text("Antippen zum Bearbeiten oder Löschen. Die Geräte gelten für alle Szenen; die Werte selbst liegen im Pult-Speicher.")
                 }
+            }
+            Section {
+                Button("Gerät hinzufügen", systemImage: "plus") { add() }
+                Button("Mehrteiliges Gerät hinzufügen", systemImage: "square.grid.2x2") { creatingGroup = true }
+            } footer: {
+                Text("Mehrteilig heißt: ein DMX-Anschluss, mehrere Scheinwerfer, zum Beispiel eine Multibar.")
             }
             Section {
                 ChannelMap()
@@ -328,27 +334,16 @@ struct DevicesView: View {
             } footer: {
                 Text("Eine Zeile entspricht einer FIXTURE-Taste am Pult (je 16 Kanäle). Geräte dürfen über die Grenze gehen.")
             }
+            Section {
+                Button("Geräteliste importieren", systemImage: "square.and.arrow.down") { importing = true }
+                Button("Geräteliste exportieren", systemImage: "square.and.arrow.up") { exporting = true }
+                    .disabled(state.devices.isEmpty)
+            } footer: {
+                Text("Zum Austausch mit der Windows-App.")
+            }
         }
         .navigationTitle("Geräte")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { add() } label: { Label("Gerät hinzufügen", systemImage: "plus") }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button { creatingGroup = true } label: { Label("Mehrteiliges Gerät", systemImage: "square.grid.2x2") }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("Importieren", systemImage: "square.and.arrow.down") { importing = true }
-                    Button("Exportieren", systemImage: "square.and.arrow.up") { exporting = true }
-                        .disabled(state.devices.isEmpty)
-                } label: { Label("Teilen", systemImage: "square.and.arrow.up.on.square") }
-            }
-            ToolbarItem(placement: .primaryAction) { ConsoleMenu(state: state) }
-            if !state.devices.isEmpty {
-                ToolbarItem(placement: .secondaryAction) { EditButton() }
-            }
-        }
+        .toolbar { ConsoleToolbar(state: state) }
         .sheet(item: $editTarget) { t in
             DeviceEditor(draft: t.device, isNew: t.isNew).environmentObject(state)
         }
