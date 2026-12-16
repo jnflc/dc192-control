@@ -95,6 +95,7 @@ final class AppState: ObservableObject {
     @Published var confirmSend = false
     @Published var confirmLoadBridge = false
     @Published var confirmRead = false
+    @Published var confirmReset = false
     @Published var noBridge = false
     /// Asks ContentView to show the bridge page.
     @Published var openConnection = false
@@ -123,7 +124,7 @@ final class AppState: ObservableObject {
 
     func requestRead() {
         withBridge {
-            let unsent = self.syncState == .changed || (self.syncState == .unknown && self.image.recordedSceneCount > 0)
+            let unsent = self.syncState != .same && !self.image.isEmpty
             if unsent { self.confirmRead = true } else { self.readFromConsole() }
         }
     }
@@ -325,6 +326,25 @@ final class AppState: ObservableObject {
         guard let img = Dc192Image(bytes: bytes) else { return false }
         image = img
         return true
+    }
+
+    /// Starts over with an empty app. Nothing is cleared unless the backup was written; the console and the connection stay as they are.
+    func startOver(everything: Bool) {
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        do {
+            try Data(image.data).write(to: AppState.documents.appendingPathComponent("vor-neuanfang_\(stamp).bin"), options: .atomic)
+            if everything && !devices.isEmpty {
+                try DeviceListDocument.encode(devices).write(to: AppState.documents.appendingPathComponent("vor-neuanfang_\(stamp)_geraete.json"), options: .atomic)
+            }
+        } catch {
+            message = "Nichts geändert, weil die Sicherung nicht gespeichert werden konnte: \(error.localizedDescription)"
+            return
+        }
+        image = everything ? Dc192Image() : image.withoutScenesAndChases()
+        if everything { devices = [] }
+        bank = 0
+        scene = 0
+        message = (everything ? "Die App ist jetzt leer." : "Szenen und Chases sind geleert.") + " Der bisherige Stand liegt in der App „Dateien“ unter „DC-192“ (vor-neuanfang_…). Am Pult hat sich nichts geändert."
     }
 
     // MARK: transfers

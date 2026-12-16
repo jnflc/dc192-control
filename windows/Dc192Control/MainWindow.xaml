@@ -346,6 +346,10 @@
                         <InfoBar x:Name="JoystickBoth" Severity="Warning" IsClosable="False" IsOpen="False" MaxWidth="760" HorizontalAlignment="Left" />
                         <Grid x:Name="JoystickGrid" ColumnSpacing="12" RowSpacing="6" />
                         <Button Content="Alle Joystick-Zuordnungen löschen" Click="JoystickClear_Click" />
+                        <TextBlock Text="Neu anfangen" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0" />
+                        <TextBlock TextWrapping="Wrap" Opacity="0.8" MaxWidth="760" HorizontalAlignment="Left"
+                                   Text="Leert Szenen und Chases in der App, auf Wunsch auch Geräte und Pult-Einstellungen. Vorher wird alles gesichert. Das Pult ändert sich erst mit „An Pult senden“." />
+                        <Button Content="Neu anfangen …" Click="StartOver_Click" />
                     </StackPanel>
                 </ScrollViewer>
 

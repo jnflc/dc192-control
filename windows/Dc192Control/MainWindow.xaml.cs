@@ -354,7 +354,7 @@ public sealed partial class MainWindow : Window
     private async void ReadConsole_Click(object sender, RoutedEventArgs e)
     {
         if (!await EnsureBridgeAsync()) return;
-        if ((InSync == false || InSync == null && _img.RecordedSceneCount > 0) &&
+        if (InSync != true && !_img.IsEmpty &&
             !await ConfirmAsync("Stand in der App ersetzen?",
                 "In dieser App sind Szenen, die vielleicht noch nicht am Pult sind. Das Lesen ersetzt sie. Wenn du sie behalten willst, sichere sie vorher über „Sicherung“ → „Als Datei sichern“.",
                 "Trotzdem lesen", careful: true)) return;
@@ -388,6 +388,7 @@ public sealed partial class MainWindow : Window
         if (!_img.LooksValid) { ShowInfo("Das Abbild sieht nicht wie ein DC-192-Speicher aus (Kopf fehlt).", InfoBarSeverity.Error); return; }
         if (!await EnsureBridgeAsync()) return;
         if (!await ConfirmAsync("An Pult senden",
+                (_img.IsEmpty ? "In der App sind keine Szenen und Chases. Danach ist auch das Pult leer.\n\n" : "") +
                 "Das überschreibt den GESAMTEN Speicher des Pults (alle Szenen, Chases und Einstellungen) mit dem Stand in dieser App.\n" +
                 $"Das Pult hört danach auf MIDI-Kanal {_img.MidiChannel}.\n\n" +
                 "Vorbereitung am Pult:\n1. Schalter auf DMX, Pult ausschalten.\n" +

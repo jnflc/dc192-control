@@ -47,11 +47,54 @@ public sealed partial class MainWindow
         Item("Datei öffnen …", Open_Click);
         file.Items.Add(new MenuFlyoutSeparator());
         Item("Letzten Pult-Stand aus der Bridge laden …", LoadBridgeImage_Click);
+        file.Items.Add(new MenuFlyoutSeparator());
+        Item("Neu anfangen …", StartOver_Click);
 
         Make("Vom Pult lesen", "\uE896", ReadConsole_Click);
         _sendButtons.Add(Make("An Pult senden", "\uE898", WriteConsole_Click));
         Make("Sicherung", "\uE74E", null).Flyout = file;
         return bar;
+    }
+
+    /// <summary>Starts over with an empty app. Nothing is cleared unless the backup was written; console and connection stay as they are.</summary>
+    private async void StartOver_Click(object sender, RoutedEventArgs e)
+    {
+        var choice = new RadioButtons { SelectedIndex = 0 };
+        choice.Items.Add("Szenen und Chases leeren (Geräte und Pult-Einstellungen bleiben)");
+        choice.Items.Add("Alles leeren, auch Geräte und Pult-Einstellungen");
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(choice);
+        panel.Children.Add(new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Text = "Die App sichert vorher den jetzigen Stand. Am Pult ändert sich nichts, bis du „An Pult senden“ wählst. Die Verbindung zur Bridge bleibt eingerichtet."
+        });
+        var dlg = new ContentDialog
+        {
+            Title = "Neu anfangen?", Content = panel, PrimaryButtonText = "Leeren", CloseButtonText = "Abbrechen",
+            DefaultButton = ContentDialogButton.Close, XamlRoot = Content.XamlRoot
+        };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+        bool everything = choice.SelectedIndex == 1;
+        var name = $"vor-neuanfang_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}";
+        try
+        {
+            System.IO.Directory.CreateDirectory(BackupDir);
+            System.IO.File.WriteAllBytes(System.IO.Path.Combine(BackupDir, name + ".bin"), _img.Data);
+            if (everything && _devices.Count > 0) System.IO.File.WriteAllText(System.IO.Path.Combine(BackupDir, name + "_geraete.json"), Device.Export(_devices));
+        }
+        catch (Exception ex)
+        {
+            ShowInfo("Die Sicherung konnte nicht gespeichert werden: " + ex.Message, InfoBarSeverity.Error, "Nichts geändert");
+            return;
+        }
+        var img = everything ? new Dc192Image() : _img.WithoutScenesAndChases();
+        BankBox.SelectedIndex = 0;
+        _bank = _scene = 0;
+        ReplaceImage(img);
+        if (everything) ReplaceDevices(new List<Device>());
+        ShowInfo($"Der bisherige Stand liegt in {BackupDir} ({name}). Am Pult hat sich nichts geändert.", InfoBarSeverity.Success,
+            everything ? "Die App ist jetzt leer" : "Szenen und Chases sind geleert");
     }
 
     private bool? InSync => _consoleImage == null ? null : _consoleImage.AsSpan().SequenceEqual(_img.Data);

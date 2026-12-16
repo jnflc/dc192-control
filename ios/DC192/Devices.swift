@@ -277,9 +277,13 @@ struct DeviceListDocument: FileDocument {
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: try DeviceListDocument.encode(devices))
+    }
+
+    static func encode(_ devices: [Device]) throws -> Data {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return FileWrapper(regularFileWithContents: try e.encode(DeviceFile(devices: devices)))
+        return try e.encode(DeviceFile(devices: devices))
     }
 }
 

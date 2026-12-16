@@ -62,6 +62,14 @@ struct ConsoleDialogs: View {
                     Text("Lesen und Senden laufen über die Bridge im Pult. Sie hat nur Strom, wenn das Pult eingeschaltet ist.\n\n\(state.statusError ?? "")")
                 }
             Color.clear
+                .alert("Neu anfangen?", isPresented: $state.confirmReset) {
+                    Button("Szenen und Chases leeren", role: .destructive) { state.startOver(everything: false) }
+                    Button("Alles leeren, auch Geräte", role: .destructive) { state.startOver(everything: true) }
+                    Button("Abbrechen", role: .cancel) { }
+                } message: {
+                    Text("„Alles leeren“ setzt auch die Pult-Einstellungen zurück. Die App sichert vorher den jetzigen Stand. Am Pult ändert sich nichts, bis du „An Pult senden“ wählst. Die Verbindung zur Bridge bleibt eingerichtet.")
+                }
+            Color.clear
                 .alert("Letzten Pult-Stand laden?", isPresented: $state.confirmLoadBridge) {
                     Button("Laden") { state.loadFromBridge() }
                     Button("Abbrechen", role: .cancel) { }
@@ -91,7 +99,7 @@ struct ConsoleSheet: View {
                 "Schalter MIDI/DMX auf DMX, Pult ausschalten.",
                 "FIXTURE 2 + FIXTURE 3 + SCENE 2 gedrückt halten und einschalten. Im Display blinkt „rEAd“.",
                 "Hier auf „Jetzt senden“ tippen.",
-            ], warning: "Ersetzt den ganzen Speicher des Pults: alle Szenen, Chases und Einstellungen. Das Pult hört danach auf MIDI-Kanal \(state.image.midiChannel).") {
+            ], warning: (state.image.isEmpty ? "In der App sind keine Szenen und Chases. Danach ist auch das Pult leer. " : "") + "Ersetzt den ganzen Speicher des Pults: alle Szenen, Chases und Einstellungen. Das Pult hört danach auf MIDI-Kanal \(state.image.midiChannel).") {
                 EmptyView()
             } actions: {
                 Button("Abbrechen", role: .cancel) { state.confirmSend = false }.buttonStyle(.bordered).controlSize(.large)
@@ -190,6 +198,11 @@ struct ConsoleView: View {
                 Text("Einstellungen des Pults")
             } footer: {
                 Text("Sie gehören zum Pult-Speicher und gelten erst nach dem Senden.")
+            }
+            Section {
+                Button("Neu anfangen", systemImage: "trash", role: .destructive) { state.confirmReset = true }.foregroundStyle(.red)
+            } footer: {
+                Text("Leert Szenen und Chases in der App, auf Wunsch auch Geräte und Pult-Einstellungen. Vorher wird alles gesichert.")
             }
             Section {
                 NavigationLink(value: ConsoleRoute.ai) {

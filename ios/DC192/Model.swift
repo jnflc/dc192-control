@@ -178,6 +178,15 @@ struct Dc192Image: Equatable {
         }
     }
 
+    /// Blank memory that keeps the console settings (MIDI channel, fade mode, joystick).
+    func withoutScenesAndChases() -> Dc192Image {
+        var img = Dc192Image()
+        img.data.replaceSubrange(0x100..<0x200, with: data[0x100..<0x200])
+        return img
+    }
+
+    var isEmpty: Bool { recordedSceneCount == 0 && (0..<Dc192Image.chases).allSatisfy { chaseSteps($0).isEmpty } }
+
     var recordedSceneCount: Int { (0..<Dc192Image.sceneCount).filter { isRecorded($0) }.count }
 
     static func sceneName(_ index: Int) -> String { "Bank \(index / scenesPerBank + 1) · Szene \(index % scenesPerBank + 1)" }

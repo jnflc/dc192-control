@@ -55,6 +55,23 @@ public sealed class Dc192Image
         return d;
     }
 
+    /// <summary>Blank memory that keeps the console settings (MIDI channel, fade mode, joystick).</summary>
+    public Dc192Image WithoutScenesAndChases()
+    {
+        var d = CreateBlank();
+        Array.Copy(Data, SettingsBase, d, SettingsBase, BlockSize);
+        return new Dc192Image(d);
+    }
+
+    public bool IsEmpty
+    {
+        get
+        {
+            for (int c = 0; c < Chases; c++) if (ChaseSteps(c).Count > 0) return false;
+            return RecordedSceneCount == 0;
+        }
+    }
+
     public bool LooksValid => Data[0x100] == 0xAA && Data[0x101] == 0x55 && Data[0x102] == 0xAA && Data[0x103] == 0x55;
 
     // ---- settings block ----

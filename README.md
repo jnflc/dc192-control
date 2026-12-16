@@ -14,7 +14,7 @@ Szenen-Editor und Fernsteuerung für das DMX-Pult **Botex DC-192**. Es gibt eine
 - **Live-Steuerung per MIDI:** Bank, Szene, Chase, Audio, Auto, Blackout. Dazu ein MIDI-Monitor für die USB-MIDI-Buchse hinten.
 - **Bridge-Einstellungen aus den Apps:** Bluetooth und WLAN einzeln an/aus, Namen, Heimnetz, eigenes Netz, Hostname, Sendepause, Baudrate, MIDI-Pin. Siehe [docs/HARDWARE.md](docs/HARDWARE.md).
 - **Firmware-Update der Bridge aus den Apps** (Seite „Bridge“, ab Firmware 3.3): Die Apps bringen die passende Firmware mit und spielen sie per WLAN, USB oder Bluetooth auf.
-- **Sicherungen** als `.bin`-Dateien im Rohformat des Pults (64 KiB).
+- **Sicherungen** als `.bin`-Dateien im Rohformat des Pults (64 KiB). „Neu anfangen“ leert die App und sichert vorher den Stand.
 
 ## Inhalt
 

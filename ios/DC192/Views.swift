@@ -94,6 +94,7 @@ struct ContentView: View {
         case "help": show(.help)
         case "send": state.confirmSend = true
         case "nobridge": state.requestSend()
+        case "reset": selection = .console; state.confirmReset = true
         default: break
         }
     }
@@ -1012,6 +1013,7 @@ struct HelpView: View {
             Section("Pult-Einstellungen") {
                 Text("Auf der Seite „Pult“ stehen MIDI-Kanal, Wirkung von FADE TIME und die Joystick-Zuordnung. Sie gelten am Pult erst nach „An Pult senden“. Nach dem Lesen und Senden übernimmt die Live-Seite den MIDI-Kanal des Pults.")
                 Text("„Letzten Pult-Stand aus der Bridge laden“ holt, was zuletzt gelesen oder gesendet wurde, ohne das Pult in den Lesemodus zu bringen.")
+                Text("„Neu anfangen“ leert Szenen und Chases in der App, auf Wunsch auch Geräte und Pult-Einstellungen. Vorher legt die App in „Dateien“ unter „DC-192“ eine Sicherung an. Das Pult wird erst leer, wenn du danach „An Pult senden“ wählst.")
             }
             Section("KI-Zugriff") {
                 Text("Ein KI-Programm auf deinem Computer kann hier Szenen erstellen, wenn es MCP über HTTP unterstützt. Einrichten: „Pult“ → „KI-Zugriff“ einschalten und Adresse und Schlüssel im KI-Programm eintragen. iPad und Computer müssen im selben WLAN sein, und diese App muss geöffnet bleiben.")

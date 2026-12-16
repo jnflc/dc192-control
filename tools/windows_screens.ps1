@@ -56,5 +56,10 @@ foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
         Save-Shot "windows-$($size[0])-$((++$n))"
     }
 }
+Open-Page "Pult-Einstellungen"
+(Find-Named "Neu anfangen …").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+Save-Shot "windows-schmal-neu-anfangen"
+(Find-Named "Abbrechen").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+Start-Sleep 1
 [void]$p.CloseMainWindow()
 if (-not $p.WaitForExit(8000)) { Stop-Process -Id $p.Id }

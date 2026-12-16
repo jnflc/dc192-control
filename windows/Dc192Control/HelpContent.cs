@@ -29,6 +29,7 @@ Achtung: Schreiben ersetzt den gesamten Pult-Speicher. Vorher lesen = Sicherung.
 • Ist „An Pult senden“ orange, hast du Änderungen, die noch nicht am Pult sind.
 • Die App speichert den aktuellen Stand automatisch. Jeder gelesene Pult-Stand wird zusätzlich unter Dokumente\DC-192 Sicherungen abgelegt.
 • „Sicherung“ → „Als Datei sichern“ und „Datei öffnen“ arbeiten mit .bin-Dateien (genau 65 536 Byte, Rohformat des Pults).
+• „Sicherung“ → „Neu anfangen“ leert Szenen und Chases in der App, auf Wunsch auch Geräte und Pult-Einstellungen. Vorher legt die App unter Dokumente\DC-192 Sicherungen eine Sicherung an. Das Pult wird erst leer, wenn du danach „An Pult senden“ wählst.
 
 # Geräte
 • Das Pult kennt nur 192 Kanalwerte pro Szene. Welche Kanäle zu welchem Gerät gehören, legst du auf der Seite „Geräte“ fest: Name, Startadresse (wie am Gerät eingestellt), Anzahl Kanäle und was jeder Kanal bedeutet. Ein Typ wie „Dimmer + RGB + Strobe“ oder „Nebelmaschine“ füllt die Belegung vor. Ein neues Gerät übernimmt die Belegung des zuletzt gewählten Geräts.
