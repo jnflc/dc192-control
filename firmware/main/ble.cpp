@@ -8,13 +8,15 @@ void bleBegin(const Str&, BleMidiFn) {}
 void bleEnd() {}
 void bleStart() {}
 bool bleConnected() { return false; }
-bool bleReadLine(Str&) { return false; }
+uint32_t bleClient() { return 0; }
+bool bleRead(Str&) { return false; }
 void BleOut::write(const char*, size_t) {}
 void BleOut::flush() {}
 #else
 
 #include <esp_bt.h>
 #include <esp_err.h>
+#include <esp_task_wdt.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <host/ble_hs.h>
@@ -37,6 +39,7 @@ static Str g_name;
 static BleMidiFn g_midi = nullptr;
 static bool g_on = false;
 static volatile bool g_conn = false;
+static volatile uint32_t g_clients = 0;     // connections since the start
 static volatile uint16_t g_connHandle = BLE_HS_CONN_HANDLE_NONE;
 static volatile uint16_t g_mtu = 23;
 static uint16_t g_txHandle = 0;
@@ -44,7 +47,8 @@ static uint8_t g_ownAddr = 0;
 
 static SemaphoreHandle_t g_mtx = nullptr;   // guards g_in
 static SemaphoreHandle_t g_synced = nullptr;
-static Str g_in;                            // received command text
+static Str g_in;                            // received, not yet fetched by the main loop
+static const size_t IN_MAX = 16384;         // the apps have at most 8 KB on the way
 static uint8_t g_outBuf[512];
 static size_t g_outN = 0;
 
@@ -73,8 +77,9 @@ static int onAccess(uint16_t, uint16_t, ble_gatt_access_ctxt* ctxt, void* arg) {
   if (ble_hs_mbuf_to_flat(ctxt->om, b, sizeof(b), &n) != 0) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
   if (arg) { midiPacket(b, n); return 0; }
   xSemaphoreTake(g_mtx, portMAX_DELAY);
-  if (g_in.length() < 8192) g_in.append((const char*)b, n);
+  if (g_in.length() + n <= IN_MAX) g_in.append((const char*)b, n);
   xSemaphoreGive(g_mtx);
+  mainWake();
   return 0;
 }
 
@@ -132,7 +137,9 @@ static int onGap(ble_gap_event* ev, void*) {
       if (ev->connect.status != 0) { if (g_on) advertise(); break; }
       g_connHandle = ev->connect.conn_handle;
       g_mtu = 23;
+      g_clients = g_clients + 1;
       g_conn = true;
+      mainWake();
       {
         ble_gap_upd_params p = {};
         p.itvl_min = 6; p.itvl_max = 12;          // 7.5-15 ms interval for throughput
@@ -146,6 +153,7 @@ static int onGap(ble_gap_event* ev, void*) {
       xSemaphoreTake(g_mtx, portMAX_DELAY);
       g_in.clear();
       xSemaphoreGive(g_mtx);
+      mainWake();
       if (g_on) advertise();
       break;
     case BLE_GAP_EVENT_ADV_COMPLETE: if (g_on && !g_conn) advertise(); break;
@@ -212,27 +220,25 @@ void bleEnd() {
 }
 
 bool bleConnected() { return g_conn; }
+uint32_t bleClient() { return g_conn ? g_clients : 0; }
 
-bool bleReadLine(Str& line) {
+bool bleRead(Str& data) {
+  data.clear();
   if (!g_mtx) return false;
   xSemaphoreTake(g_mtx, portMAX_DELAY);
-  const size_t nl = g_in.find('\n');
-  if (nl != Str::npos) {
-    line.assign(g_in, 0, nl);
-    g_in.erase(0, nl + 1);
-  }
+  data.swap(g_in);
   xSemaphoreGive(g_mtx);
-  if (nl == Str::npos) return false;
-  if (line.size() && line.back() == '\r') line.pop_back();
-  return true;
+  return !data.empty();
 }
 
-static void sendChunk(const uint8_t* d, size_t n) {
+static bool sendChunk(const uint8_t* d, size_t n) {
+  esp_task_wdt_reset();   // a whole image can take longer than the watchdog allows
   for (int tries = 0; tries < 400 && g_conn; tries++) {
     os_mbuf* om = ble_hs_mbuf_from_flat(d, n);
-    if (om && ble_gatts_notify_custom(g_connHandle, g_txHandle, om) == 0) return;   // takes the buffer in any case
+    if (om && ble_gatts_notify_custom(g_connHandle, g_txHandle, om) == 0) return true;   // takes the buffer in any case
     delayMs(5);  // buffers full: wait for the next connection events
   }
+  return false;
 }
 
 static size_t chunkSize() {
@@ -240,18 +246,19 @@ static size_t chunkSize() {
   return c < sizeof(g_outBuf) ? c : sizeof(g_outBuf);
 }
 
-void BleOut::flush() {
-  if (g_conn) {
-    const size_t chunk = chunkSize();
-    for (size_t o = 0; o < g_outN; o += chunk) sendChunk(g_outBuf + o, g_outN - o < chunk ? g_outN - o : chunk);
+void BleOut::write(const char* b, size_t n) {
+  const size_t chunk = chunkSize();
+  while (n && !lost) {
+    if (g_outN >= chunk) { lost = !sendChunk(g_outBuf, g_outN); g_outN = 0; continue; }
+    const size_t k = n < chunk - g_outN ? n : chunk - g_outN;
+    memcpy(g_outBuf + g_outN, b, k);
+    g_outN += k; b += k; n -= k;
   }
-  g_outN = 0;
 }
 
-void BleOut::write(const char* b, size_t n) {
-  for (size_t i = 0; i < n; i++) {
-    g_outBuf[g_outN++] = b[i];
-    if (g_outN >= chunkSize() || b[i] == '\n') flush();
-  }
+void BleOut::flush() {
+  if (g_outN && !lost) sendChunk(g_outBuf, g_outN);
+  g_outN = 0;
+  lost = false;
 }
 #endif

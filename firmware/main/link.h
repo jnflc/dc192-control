@@ -10,8 +10,8 @@ extern volatile uint16_t g_txPos;
 
 typedef void (*LinkEventFn)(const char* ev, int a, int b);
 
+// Starts the link task. It alone works with the RS-485 pins: it listens all the time, and sends when asked to.
 void linkBegin(uint32_t baud);
-void linkPoll();
 void linkFeed(const char* s, size_t n);  // received characters (link_parser.cpp)
 void linkEmit(const char* ev, int a, int b);
 void linkResetReceive();

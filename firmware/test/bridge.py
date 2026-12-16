@@ -96,6 +96,7 @@ def basics(b):
         check("found by its name", socket.gethostbyname(st["host"] + ".local") == b.host)
     except OSError as e:
         check("found by its name", False, e)
+    check("Bluetooth is visible", not re.search(r"^ .*nicht sichtbar", b.log(), re.M), b.log()[-600:])
     v = []
     for _ in range(200):
         t = time.perf_counter()
@@ -156,7 +157,7 @@ def image(b, quick):
             b.status()
             v.append((time.perf_counter() - t1) * 1000)
             time.sleep(0.1)
-        sec, want = time.time() - t, (512 * 278 + 19) * 10 / st_baud(b)
+        sec, want = time.time() - t, (512 * 278 + 19) * (10 if st["fw"].startswith("3.") else 11) / st_baud(b)   # 4.x: two stop bits
         check("complete, duration fits the baud rate", st["tx_state"] == 2 and st["tx_pos"] == 513 and want - 1 < sec < want * 1.06, (st, sec, want))
         note(f"{sec:.1f} s, calculated {want:.1f} s; status meanwhile: " + spread(v))
         b.req("POST", "/api/send?gap=50")

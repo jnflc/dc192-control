@@ -29,7 +29,6 @@ public sealed class BleBridge : LineBridge
     private readonly GattSession _session;
     private readonly GattCharacteristic _rx, _tx;
     private readonly bool _writeNoResponse;
-    private readonly Decoder _utf8 = Encoding.UTF8.GetDecoder();
     private readonly SemaphoreSlim _write = new(1, 1);
     private readonly string _name;
     private bool _disposed;
@@ -136,15 +135,15 @@ public sealed class BleBridge : LineBridge
 
     private void OnNotify(GattCharacteristic sender, GattValueChangedEventArgs args)
     {
-        var bytes = args.CharacteristicValue.ToArray();
-        var chars = new char[_utf8.GetCharCount(bytes, 0, bytes.Length)];
-        lock (_utf8) _utf8.GetChars(bytes, 0, bytes.Length, chars, 0);
-        OnText(new string(chars));
+        OnBytes(args.CharacteristicValue.ToArray());
     }
 
-    protected override async Task WriteAsync(string text, CancellationToken ct)
+    protected override bool CanSendBlocks => true;
+
+    protected override Task WriteAsync(string text, CancellationToken ct) => WriteAsync(Encoding.UTF8.GetBytes(text), ct);
+
+    protected override async Task WriteAsync(byte[] data, CancellationToken ct)
     {
-        var data = Encoding.UTF8.GetBytes(text);
         await _write.WaitAsync(ct).ConfigureAwait(false);
         try
         {

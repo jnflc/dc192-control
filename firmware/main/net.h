@@ -2,7 +2,7 @@
 #include "util.h"
 
 // WLAN: home network with access point fallback, mDNS, and the watch over the connection.
-void netStart();               // connects with the current settings; waits up to 20 s for the home network
+void netStart();               // connects with the current settings; returns at once, netWatch() does the rest
 bool netUp();                  // started (home network, access point or still trying)
 bool netConnected();           // in the home network, with an IP address
 bool netAp();                  // own access point open

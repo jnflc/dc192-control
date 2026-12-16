@@ -60,7 +60,8 @@ esp_err_t esp_partition_write(const esp_partition_t*, size_t at, const void* b, 
   for (size_t i = 0; i < n; i++) g_flash[at + i] &= ((const uint8_t*)b)[i];
   return ESP_OK;
 }
-int64_t esp_timer_get_time() { return 5000000; }
+static int64_t g_now = 5000000;
+int64_t esp_timer_get_time() { return g_now; }
 
 // ---------- parts of the firmware that are not tested here ----------
 volatile uint32_t g_rxLastMs = 0;
@@ -75,7 +76,6 @@ static Str g_otaErr;
 void blogBegin() {}
 void blog(const char* f, ...) { char b[300]; va_list ap; va_start(ap, f); vsnprintf(b, sizeof(b), f, ap); va_end(ap); g_log += Str(b) + "\n"; }
 void blogDump(Out& out, const char* prefix) { out.print(prefix); out.println("eine Zeile"); }
-void linkPoll() {}
 bool linkStartSend(uint32_t gap) { if (g_txState == 1 || !g_imgValid) return false; g_gap = gap; g_txState = 1; return true; }
 void linkAbortSend() { g_txState = 3; }
 void linkLevels(uint32_t* dm, uint32_t* dp) { *dm = 12; *dp = 3300; }
@@ -84,7 +84,8 @@ void netStart() { g_netStarts++; }
 Str netScanJson(Str& err) { err = "WLAN der Bridge ist aus"; return ""; }
 Str statusJson() { return "{}"; }
 bool otaBegin(size_t n) { g_ota = n < 1000000; g_otaAt = 0; g_otaErr = g_ota ? "" : "zu gross"; return g_ota; }
-bool otaWrite(const uint8_t*, size_t n) { g_otaAt += n; return true; }
+static Str g_otaData;
+bool otaWrite(const uint8_t* b, size_t n) { g_otaAt += n; g_otaData.append((const char*)b, n); return true; }
 bool otaEnd() { if (!g_ota) g_otaErr = "kein Update aktiv"; const bool ok = g_ota; g_ota = false; return ok; }
 void otaAbort(const char*) { g_ota = false; }
 bool otaActive() { return g_ota; }
@@ -202,10 +203,56 @@ static void testCommands(const Str& want) {
   CHECK(g_restarts == 1);
 }
 
+static void testSession(const Str& want) {
+  printf("binary blocks\n");
+  Session se;
+  StrOut o;
+  auto feed = [&](const Str& d, size_t step) { for (size_t i = 0; i < d.size(); i += step) se.feed(d.substr(i, step), o); };
+  auto said = [&] { Str s = o.s; o.s.clear(); return s; };
+  feed("BIN\r\nINFO\n", 3);
+  SAME(said(), "# OK bin 2048\n# INFO {}\r\n");
+
+  Str all, acks;
+  for (uint32_t a = 0; a < IMG_SIZE; a += 2048) {
+    all += fmt("PUTB %X 2048\n", (unsigned)a) + want.substr(a, 2048);
+    acks += fmt("# OK %04X\n", (unsigned)a);
+  }
+  feed(all, 509);                       // in pieces as over Bluetooth
+  SAME(said(), acks);
+  CHECK(image() == want);
+  feed("GETB\nINFO\n", 100);
+  CHECK(said() == "# IMGB 65536\n" + want + "# IMG END\r\n# INFO {}\r\n");
+
+  feed("PUTB 1000 2048\n" + Str(2048, '\n') + "INFO\n", 700);   // not in order; the block is not taken for commands
+  SAME(said(), "# ERR put\r\n# INFO {}\r\n");
+  feed("PUTB 0 0\nPUTB 0 2049\nPUTB 0\n", 100);
+  SAME(said(), "# ERR bin: Laenge\r\n# ERR bin: Laenge\r\n# ERR bin: Laenge\r\n");
+
+  const Str fw = want.substr(5000, 3000);
+  feed("OTA BEGIN 3000\nOTAB 0 2048\n" + fw.substr(0, 2048) + "OTAB 800 952\n" + fw.substr(2048) + "OTA END\n", 333);
+  SAME(said(), "# OK ota begin\r\n# OK ota 0\n# OK ota 800\n# OK ota end\r\n");
+  CHECK(g_otaData.size() >= 3000 && g_otaData.substr(g_otaData.size() - 3000) == fw);
+  feed("OTAB 0 1\nx", 100);
+  SAME(said(), "# ERR ota: kein Update aktiv\r\n");
+
+  feed("PUTB 0 2048\nabc", 100);       // the rest never comes
+  se.feed("", o);
+  SAME(said(), "");
+  g_now += 6000000;
+  se.feed("", o);
+  SAME(said(), "# ERR bin: unvollstaendig\r\n");
+  feed("INFO\n", 100);
+  SAME(said(), "# INFO {}\r\n");
+  feed("PUTB 0 10\nab", 100);
+  se.reset();
+  feed("INFO\n", 100);
+  SAME(said(), "# INFO {}\r\n");
+}
+
 static void testConfig() {
   printf("settings\n");
   SAME(cfgJson(), "{\"board\":\"ESP32-C3\",\"host\":\"dc192\",\"ble_name\":\"DC192-Bridge\",\"wifi\":1,\"ble\":1,\"ssid\":\"\",\"pass_set\":false,\"ap\":1,"
-       "\"ap_ssid\":\"DC192-Bridge\",\"ap_pass_set\":true,\"tx_gap\":50,\"baud\":37500,\"midi_pin\":0,\"midi_pin_default\":0}");
+       "\"ap_ssid\":\"DC192-Bridge\",\"ap_pass_set\":true,\"tx_gap\":0,\"baud\":37500,\"midi_pin\":0,\"midi_pin_default\":0}");
   SAME(run("SET ssid Mein Netz 5"), "# OK set ssid\r\n");
   SAME(run("SET pass geheim 12"), "# OK set pass\r\n");
   CHECK(g_log.find("geheim") == Str::npos && g_log.find("pass = ***") != Str::npos);
@@ -233,7 +280,7 @@ static void testConfig() {
   CHECK(g_cfg.ssid.empty() && g_cfg.pass.empty());
   SAME(run("FACTORY"), "# OK factory\r\n");
   cfgLoad();
-  CHECK(g_cfg.host == "dc192" && g_cfg.txGap == 50 && g_cfg.bleOn && g_cfg.apPass == "dc192bridge");
+  CHECK(g_cfg.host == "dc192" && g_cfg.txGap == 0 && g_cfg.bleOn && g_cfg.apPass == "dc192bridge");
   CHECK(g_nvs.count("image/b/slot") == 1);   // the console image is not a setting
 }
 
@@ -247,8 +294,19 @@ static void testImage() {
   b[0] = 9;
   CHECK(!imgWrite(0, b, 128));         // other data on top
   CHECK(!imgWrite(IMG_SIZE - 64, b, 128));
+  {
+    ImgView v;                         // an app still reads the old image while two new ones arrive
+    const Str old((const char*)v.data, IMG_SIZE);
+    auto put = [](uint8_t x) { uint8_t p[128]; memset(p, x, 128); imgNew(); bool ok = true; for (uint32_t a = 0; a < IMG_SIZE; a += 128) ok = imgWrite(a, p, 128) && ok; return ok && imgCommit(); };
+    CHECK(put(7) && Str((const char*)v.data, IMG_SIZE) == old);
+    imgIdle();
+    CHECK(!put(8) && Str((const char*)v.data, IMG_SIZE) == old && g_img[5] == 7);
+  }
+  CHECK(image() == Str(IMG_SIZE, 7));
+  imgNew();
+  CHECK(imgWrite(0, b, 128));
   imgBegin();                          // restart in the middle of a transfer
-  CHECK(g_imgValid && image() == before);
+  CHECK(g_imgValid && image() == Str(IMG_SIZE, 7));
 }
 
 static void testArgs() {
@@ -271,6 +329,7 @@ int main(int argc, char** argv) {
   CHECK(want.size() == IMG_SIZE && raw.size() > IMG_SIZE * 2);
   testParser(raw, want);
   testCommands(want);
+  testSession(want);
   testConfig();
   testImage();
   testArgs();

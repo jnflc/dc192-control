@@ -3,10 +3,17 @@
 #include <string.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 
 uint32_t millis() { return (uint32_t)(esp_timer_get_time() / 1000); }
 void delayMs(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
+
+static SemaphoreHandle_t g_wake = nullptr;
+void mainWaitBegin() { g_wake = xSemaphoreCreateBinary(); }
+void mainWait(uint32_t ms) { xSemaphoreTake(g_wake, pdMS_TO_TICKS(ms)); }
+void mainWake() { if (g_wake) xSemaphoreGive(g_wake); }
+void mainWakeFromIsr(int* woken) { if (g_wake) xSemaphoreGiveFromISR(g_wake, woken); }
 
 static bool isBlankCh(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
 

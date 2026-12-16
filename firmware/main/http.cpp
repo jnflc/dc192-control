@@ -26,20 +26,34 @@ static const size_t MAX_BODY = 16384;
 static const size_t PIECE = 1436;
 
 // ---------- answers ----------
+static Str g_headers;   // further header lines of the answer being prepared; there is one request at a time
+
+static bool sendAll(httpd_req_t* r, const char* b, size_t n) {
+  while (n) {
+    const int k = httpd_send(r, b, n);
+    if (k <= 0) return false;
+    b += k;
+    n -= k;
+  }
+  return true;
+}
+
+// Head and beginning of the body leave in one packet. httpd_resp_send() passes them on in more than 20 parts, and the
+// network waits for the other side's confirmation after the first one.
 static void send(httpd_req_t* r, int code, const char* type, const char* b, size_t n) {
-  httpd_resp_set_status(r, code == 200 ? "200 OK" : code == 204 ? "204 No Content" : code == 400 ? "400 Bad Request" :
-                           code == 404 ? "404 Not Found" : "409 Conflict");
-  httpd_resp_set_type(r, type);
-  httpd_resp_set_hdr(r, "Connection", "close");
-  httpd_resp_send(r, b, n);
+  const char* status = code == 200 ? "200 OK" : code == 204 ? "204 No Content" : code == 400 ? "400 Bad Request" :
+                       code == 404 ? "404 Not Found" : "409 Conflict";
+  Str head = fmt("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %u\r\n", status, type, (unsigned)n) + g_headers + "Connection: close\r\n\r\n";
+  const size_t first = head.size() < PIECE ? (n < PIECE - head.size() ? n : PIECE - head.size()) : 0;
+  head.append(b, first);
+  if (sendAll(r, head.data(), head.size())) sendAll(r, b + first, n - first);
 }
 static void send(httpd_req_t* r, int code, const char* type, const Str& s) { send(r, code, type, s.data(), s.size()); }
 
-static void cors(httpd_req_t* r) {
+static void cors() {
   netUsed();
-  httpd_resp_set_hdr(r, "Access-Control-Allow-Origin", "*");
-  httpd_resp_set_hdr(r, "Access-Control-Allow-Methods", "GET,POST,PUT,OPTIONS");
-  httpd_resp_set_hdr(r, "Access-Control-Allow-Headers", "Content-Type");
+  g_headers += "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET,POST,PUT,OPTIONS\r\n"
+               "Access-Control-Allow-Headers: Content-Type\r\n";
 }
 
 // ---------- uploads ----------
@@ -64,6 +78,7 @@ template <class F> static bool receive(httpd_req_t* r, F piece) {
 
 static void putImage(httpd_req_t* r) {
   patient(r);
+  ImgLock l;            // data from the console waits meanwhile
   size_t at = 0;
   bool ok = g_txState != 1;
   if (ok) linkResetReceive();
@@ -71,7 +86,7 @@ static void putImage(httpd_req_t* r) {
         ok = ok && at + n <= IMG_SIZE && imgWrite(at, b, n);
         at += n;
       })) return;
-  cors(r);
+  cors();
   if (ok && at == IMG_SIZE && imgCommit()) send(r, 200, TEXT, "OK");
   else send(r, 400, TEXT, "Abbild muss genau 65536 Byte haben");
 }
@@ -82,7 +97,7 @@ static void postUpdate(httpd_req_t* r) {
   otaBegin(0);
   const bool whole = receive(r, [](const uint8_t* b, size_t n) { otaWrite(b, n); });   // a rejected file is read to the end
   if (!whole) otaAbort("Upload abgebrochen");
-  else if (cors(r), otaEnd()) { send(r, 200, TEXT8, "OK, Bridge startet neu"); return; }
+  else if (cors(), otaEnd()) { send(r, 200, TEXT8, "OK, Bridge startet neu"); return; }
   else send(r, 400, TEXT8, otaError());
   if (!liveActive()) radioQuiet(false);
 }
@@ -138,14 +153,15 @@ static void handle(httpd_req_t* r) {
   if (!readArgs(r, query, q)) return;
 
   if (get && path == "/") { send(r, 200, "text/html; charset=utf-8", g_page, g_pageEnd - g_page); return; }
-  if (m == HTTP_OPTIONS) { cors(r); send(r, 204, "text/html", ""); return; }
+  if (m == HTTP_OPTIONS) { cors(); send(r, 204, "text/html", ""); return; }
   struct Route { bool method; const char* path; void (*fn)(httpd_req_t*, const Args&); };
   const Route routes[] = {
     {get, "/api/status", [](httpd_req_t* r, const Args&) { send(r, 200, JSON, statusJson()); }},
     {get, "/api/image", [](httpd_req_t* r, const Args&) {
       if (!g_imgValid) { send(r, 404, TEXT, "Die Bridge hat noch kein Abbild"); return; }
-      httpd_resp_set_hdr(r, "Content-Disposition", "attachment; filename=dc192.bin");
-      send(r, 200, "application/octet-stream", (const char*)g_img, IMG_SIZE);
+      g_headers += "Content-Disposition: attachment; filename=dc192.bin\r\n";
+      ImgView img;
+      send(r, 200, "application/octet-stream", (const char*)img.data, IMG_SIZE);
     }},
     {post, "/api/receive", [](httpd_req_t* r, const Args&) { linkResetReceive(); send(r, 200, TEXT, "OK"); }},
     {post, "/api/send", [](httpd_req_t* r, const Args& q) {
@@ -181,7 +197,7 @@ static void handle(httpd_req_t* r) {
       scheduleRestart();
     }},
   };
-  for (const Route& t : routes) if (t.method && path == t.path) { cors(r); t.fn(r, q); return; }
+  for (const Route& t : routes) if (t.method && path == t.path) { cors(); t.fn(r, q); return; }
   send(r, 404, TEXT, "not found");
 }
 
@@ -193,6 +209,7 @@ static SemaphoreHandle_t g_done = nullptr;
 
 static esp_err_t onRequest(httpd_req_t* r) {
   xQueueSend(g_jobs, &r, portMAX_DELAY);
+  mainWake();
   xSemaphoreTake(g_done, portMAX_DELAY);
   return ESP_FAIL;   // closes the connection
 }
@@ -200,6 +217,7 @@ static esp_err_t onRequest(httpd_req_t* r) {
 void httpPoll() {
   httpd_req_t* r;
   if (!g_jobs || xQueueReceive(g_jobs, &r, 0) != pdTRUE) return;
+  g_headers.clear();
   handle(r);
   xSemaphoreGive(g_done);
 }

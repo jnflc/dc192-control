@@ -36,6 +36,9 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
     private var waiters: [Int: (match: (String) -> Bool, cont: CheckedContinuation<String, Error>)] = [:]
     private var nextId = 0
     private var collector: ((String) -> Void)?
+    private var block: Data?            // binary data announced by "# IMGB <n>"
+    private var blockMissing = 0
+    private var transfer: BlockTransfer?
     private let gate = Gate()
     private var bridgeIds = Set<UUID>()
     private var userClosing = false
@@ -187,6 +190,9 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
         rxBuffer.removeAll()
         outQueue.removeAll()
         collector = nil
+        block = nil
+        blockMissing = 0
+        finishTransfer(error ?? BridgeError.ble("Bluetooth-Verbindung verloren."))
         onMain { self.connected = false }
     }
 
@@ -237,16 +243,98 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
         guard c.uuid == Self.txUUID, let v = c.value else { return }
         rxBuffer.append(v)
-        while let nl = rxBuffer.firstIndex(of: 0x0A) {
+        while !rxBuffer.isEmpty {
+            if blockMissing > 0 {
+                let part = rxBuffer.prefix(blockMissing)
+                block?.append(part)
+                blockMissing -= part.count
+                rxBuffer.removeFirst(part.count)
+                continue
+            }
+            guard let nl = rxBuffer.firstIndex(of: 0x0A) else { return }
             var lineData = rxBuffer[rxBuffer.startIndex..<nl]
             if lineData.last == 0x0D { lineData = lineData.dropLast() }
             rxBuffer.removeSubrange(rxBuffer.startIndex...nl)
-            dispatch(String(decoding: lineData, as: UTF8.self))
+            let line = String(decoding: lineData, as: UTF8.self)
+            if line == "# IMGB \(Dc192Image.size)" { block = Data(); blockMissing = Dc192Image.size } else { dispatch(line) }
+        }
+    }
+
+    // MARK: binary blocks (firmware 4.0 and later; half the data of the hex lines)
+
+    /// Blocks on their way to the bridge, in order, a few at a time. Only used on `q`.
+    private final class BlockTransfer {
+        let command: String, data: [UInt8], size: Int
+        let reply: (Int) -> String
+        let progress: (Double) -> Void
+        let cont: CheckedContinuation<Void, Error>
+        var sent = 0, done = 0
+        init(command: String, data: [UInt8], size: Int, reply: @escaping (Int) -> String,
+             progress: @escaping (Double) -> Void, cont: CheckedContinuation<Void, Error>) {
+            self.command = command; self.data = data; self.size = size
+            self.reply = reply; self.progress = progress; self.cont = cont
+        }
+    }
+
+    /// Largest block the bridge takes, 0 = only hex lines. Asked before each transfer: the firmware may have been replaced.
+    private func blockSize() async throws -> Int {
+        let r = try await command("BIN") { $0.hasPrefix("# OK bin ") || $0.hasPrefix("# ERR unknown") }
+        guard r.hasPrefix("# OK bin "), let n = Int(r.dropFirst(9)), n >= 128 else { return 0 }
+        return min(n, 2048) / 128 * 128
+    }
+
+    private func sendBlocks(_ command: String, _ data: [UInt8], size: Int, reply: @escaping (Int) -> String,
+                            progress: @escaping (Double) -> Void = { _ in }) async throws {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            q.async {
+                guard self.peripheral != nil, self.rx != nil, self.transfer == nil, !data.isEmpty else {
+                    c.resume(throwing: BridgeError.ble("Nicht per Bluetooth verbunden."))
+                    return
+                }
+                self.transfer = BlockTransfer(command: command, data: data, size: size, reply: reply, progress: progress, cont: c)
+                self.sendMoreBlocks()
+            }
+        }
+    }
+
+    private func sendMoreBlocks() {
+        guard let t = transfer else { return }
+        while t.sent < t.data.count && t.sent < t.done + 4 * t.size {
+            let n = min(t.size, t.data.count - t.sent)
+            outQueue.append(Data("\(t.command) \(String(t.sent, radix: 16, uppercase: true)) \(n)\n".utf8))
+            outQueue.append(contentsOf: t.data[t.sent..<t.sent + n])
+            t.sent += n
+        }
+        pump()
+        let at = t.done
+        q.asyncAfter(deadline: .now() + 30) { [weak self] in
+            guard let self = self, self.transfer === t, t.done == at else { return }
+            self.finishTransfer(BridgeError.timeout(t.command))
+        }
+    }
+
+    private func finishTransfer(_ error: Error?) {
+        guard let t = transfer else { return }
+        transfer = nil
+        if let e = error { t.cont.resume(throwing: e) } else { t.cont.resume() }
+    }
+
+    private func transferReply(_ line: String) {
+        guard let t = transfer else { return }
+        if line == t.reply(t.done) {
+            t.done = min(t.done + t.size, t.data.count)
+            t.progress(Double(t.done) / Double(t.data.count))
+            if t.done == t.data.count { finishTransfer(nil) } else { sendMoreBlocks() }
+        } else if line.hasPrefix("# ERR ota: ") {
+            finishTransfer(BridgeError.http(String(line.dropFirst(11))))
+        } else if line.hasPrefix("# ERR") {
+            finishTransfer(BridgeError.http(String(line.dropFirst(2))))
         }
     }
 
     private func dispatch(_ line: String) {
         collector?(line)
+        transferReply(line)
         for (id, w) in waiters where w.match(line) {
             waiters.removeValue(forKey: id)
             w.cont.resume(returning: line)
@@ -335,6 +423,13 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
 
     func getImage() async throws -> [UInt8] {
         try await locked {
+            if try await blockSize() > 0 {
+                q.sync { block = nil; blockMissing = 0 }
+                defer { q.sync { block = nil; blockMissing = 0 } }
+                _ = try checked(try await command("GETB", timeout: 40) { $0 == "# IMG END" || $0.hasPrefix("# ERR") })
+                guard let d = q.sync(execute: { block }), d.count == Dc192Image.size else { throw BridgeError.http("Unvollständige Übertragung.") }
+                return [UInt8](d)
+            }
             var img = [UInt8](repeating: 0, count: Dc192Image.size)
             var count = 0
             q.sync {
@@ -360,6 +455,11 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
     func putImage(_ bytes: [UInt8]) async throws {
         guard bytes.count == Dc192Image.size else { throw BridgeError.badImage(bytes.count) }
         try await locked {
+            let size = try await blockSize()
+            if size > 0 {
+                try await sendBlocks("PUTB", bytes, size: size, reply: { String(format: "# OK %04X", $0) })
+                return
+            }
             try await withThrowingTaskGroup(of: String.self) { group in
                 var inFlight = 0
                 for a in stride(from: 0, to: Dc192Image.size, by: 128) {
@@ -376,18 +476,22 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
         }
     }
 
-    /// OTA BEGIN, then 512-byte "OTA W" lines (4 in flight, the bridge's Bluetooth buffer is 8 KB), then OTA END.
+    /// OTA BEGIN, then binary blocks or 512-byte "OTA W" lines (4 in flight), then OTA END.
     func updateFirmware(_ data: [UInt8], progress: @escaping (Double) -> Void) async throws {
         func otaChecked(_ r: String) throws {
             if r.hasPrefix("# ERR ota: ") { throw BridgeError.http(String(r.dropFirst(11))) }
             _ = try checked(r)
         }
         try await locked {
+            let size = try await blockSize()
             let begin = try await command("OTA BEGIN \(data.count)", timeout: 20) { $0.hasPrefix("# OK ota begin") || $0.hasPrefix("# ERR") }
             if begin.hasPrefix("# ERR") && !begin.hasPrefix("# ERR ota") { throw BridgeError.http(FirmwareFile.tooOld) }
             try otaChecked(begin)
             do {
-                try await withThrowingTaskGroup(of: String.self) { group in
+                if size > 0 {
+                    try await sendBlocks("OTAB", data, size: size, reply: { "# OK ota " + String($0, radix: 16, uppercase: true) }, progress: progress)
+                } else {
+                  try await withThrowingTaskGroup(of: String.self) { group in
                     var inFlight = 0
                     for off in stride(from: 0, to: data.count, by: 512) {
                         let a = String(off, radix: 16, uppercase: true)
@@ -400,9 +504,11 @@ final class BleBridge: NSObject, ObservableObject, BridgeTransport, CBCentralMan
                         if off % 16384 == 0 { progress(Double(off) / Double(data.count)) }
                     }
                     for try await r in group { try otaChecked(r) }
+                  }
                 }
             } catch {
-                _ = try? await command("OTA ABORT", timeout: 5) { $0.hasPrefix("# OK ota abort") || $0.hasPrefix("# ERR") }
+                // Not "# ERR": the bridge first answers what was still on the way.
+                _ = try? await command("OTA ABORT", timeout: 5) { $0.hasPrefix("# OK ota abort") }
                 throw error
             }
             try otaChecked(try await command("OTA END", timeout: 30) { $0.hasPrefix("# OK ota end") || $0.hasPrefix("# ERR") })

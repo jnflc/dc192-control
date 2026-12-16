@@ -338,6 +338,15 @@ def test_serial(br, new):
                 break
         return out
 
+    def getb():
+        nonlocal buf
+        n = int(cmd("GETB", "# IMGB")[-1][7:])
+        c.settimeout(20)
+        while len(buf) < n:
+            buf += c.recv(65536)
+        data, buf = buf[:n], buf[n:]
+        return data if cmd(None) == ["# IMG END"] else None
+
     cmd(None, "nothing", 0.5)
     check("INFO", json.loads(cmd("INFO")[0][7:])["board_key"] == "s3")
     check("CFG", json.loads(cmd("CFG")[0][6:])["baud"] == 38400)
@@ -363,6 +372,12 @@ def test_serial(br, new):
     ok = all(cmd(f"PUT {a:04X} {new_img[a:a + 128].hex().upper()}") == [f"# OK {a:04X}"] for a in range(0, 65536, 128))
     check("PUT", ok and get()[0] == new_img)
     check("PUT refused", cmd("PUT 0001 00") == ["# ERR put"])
+    check("BIN", cmd("BIN") == ["# OK bin 2048"])
+    check("GETB", getb() == new_img)
+    ok = all(cmd(f"PUTB {a:X} 2048\n".encode() + want[a:a + 2048]) == [f"# OK {a:04X}"] for a in range(0, 65536, 2048))
+    check("PUTB", ok and getb() == want)
+    c.sendall(b"PUTB 0 2048\nabc")
+    check("unfinished block", cmd(None) == ["# ERR bin: unvollstaendig"] and cmd("BIN") == ["# OK bin 2048"])
     check("SEND", cmd("SEND 0") == ["# OK send"] and cmd("SEND") == ["# ERR busy"] and cmd("ABORT") == ["# OK abort"])
     check("LOG", cmd("LOG", "# LOG END")[0].startswith("# L "))
     time.sleep(1.5)
@@ -373,6 +388,20 @@ def test_serial(br, new):
     check("OTA W", ok)
     check("OTA W at the wrong place", cmd("OTA W 0 00") == ["# ERR ota: Position 5000 erwartet"])
     check("OTA ABORT", cmd("OTA ABORT") == ["# OK ota abort"] and cmd("OTA END")[0].startswith("# ERR ota:"))
+    check("OTA again", cmd(f"OTA BEGIN {len(new)}") == ["# OK ota begin"])
+    ok = True
+    for o in range(0, len(new), 2048):
+        d = new[o:o + 2048]
+        ok = ok and cmd(f"OTAB {o:X} {len(d)}\n".encode() + d) == [f"# OK ota {o:X}"]
+    check("OTAB, whole firmware", ok)
+    check("OTA END", cmd("OTA END") == ["# OK ota end"])
+    br.stop()     # see test_updates
+    br.start()
+    br.wait()
+    c.close()
+    c = socket.create_connection(("127.0.0.1", br.b["http"] + 2))
+    buf = b""
+    cmd(None, "nothing", 0.5)
     check("FACTORY", cmd("FACTORY") == ["# OK factory"])
     c.close()
     br.stop()     # see test_updates
@@ -419,4 +448,5 @@ def main():
     sys.exit(1 if failed else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()

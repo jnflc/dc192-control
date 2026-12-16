@@ -17,6 +17,7 @@ void linkSetEventHandler(LinkEventFn fn) { g_evt = fn; }
 void linkEmit(const char* ev, int a, int b) { if (g_evt) g_evt(ev, a, b); }
 
 void linkResetReceive() {
+  ImgLock l;
   imgNew();
   g_rxDone = false;
   memset(g_have, 0, sizeof(g_have));
@@ -71,4 +72,4 @@ static void feed(char c) {
   if (g_pkN == 12 + IMG_PACKET * 2) { handlePacket(); g_pkN = 0; }
 }
 
-void linkFeed(const char* s, size_t n) { for (size_t i = 0; i < n; i++) feed(s[i]); }
+void linkFeed(const char* s, size_t n) { ImgLock l; for (size_t i = 0; i < n; i++) feed(s[i]); }

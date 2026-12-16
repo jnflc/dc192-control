@@ -11,14 +11,12 @@
 
 static const uint32_t LIVE_HOLD_MS = 60000;
 
-// Memory is short while WLAN and Bluetooth both run, so the socket is polled from loop() in normal operation and gets
-// its own task only in live mode, when Bluetooth has released its memory.
+// The live task alone receives the datagrams and plays them; the main loop only switches the radio over.
 static int g_sock = -1;
 static LiveMidiFn g_midiOut = nullptr;
 static volatile uint32_t g_lastMs = 0;
 static volatile bool g_wanted = false;
 static volatile bool g_live = false;
-static volatile bool g_task = false;      // the receive task owns the socket
 static bool g_quiet = false;              // Bluetooth paused (live mode or update)
 
 // Recently played MIDI datagrams.
@@ -33,35 +31,21 @@ static bool firstTime(uint32_t ip, uint16_t port, uint16_t seq) {
   return true;
 }
 
-// Handles one datagram; false if none arrived.
-static bool receiveOne(int flags) {
-  uint8_t d[80];
-  sockaddr_in from;
-  socklen_t fl = sizeof(from);
-  int n = recvfrom(g_sock, d, sizeof(d), flags, (sockaddr*)&from, &fl);
-  if (n < 0) return false;
-  uint32_t us = (uint32_t)esp_timer_get_time();
-  if (n < 5 || n > 69 || d[0] != 'D' || d[1] != 'L' || (d[2] != 'K' && d[2] != 'M')) return true;
-  if (d[2] == 'M' && n > 5 && firstTime(from.sin_addr.s_addr, from.sin_port, d[3] | (d[4] << 8))) g_midiOut(d + 5, n - 5);
-  g_lastMs = millis();
-  g_wanted = true;
-  uint8_t a[10] = {'D', 'L', 'A', d[3], d[4], (uint8_t)(g_live ? 1 : 0), (uint8_t)us, (uint8_t)(us >> 8), (uint8_t)(us >> 16), (uint8_t)(us >> 24)};
-  sendto(g_sock, a, sizeof(a), 0, (sockaddr*)&from, fl);
-  return true;
-}
-
 static void liveTask(void*) {
-  while (g_live) if (!receiveOne(0)) vTaskDelay(1);   // waits up to SO_RCVTIMEO for a datagram
-  g_task = false;
-  vTaskDelete(nullptr);
-}
-
-static void startTask() {
-  // Measured on a C3 board: fewer late packets at 15 dBm than at full power (20 dBm).
-  if (g_cfg.bleOn) netTxPower(60);
-  g_live = true;
-  g_task = true;
-  if (xTaskCreate(liveTask, "live", 3072, nullptr, 10, nullptr) != pdPASS) g_task = false;  // loop() keeps polling
+  for (;;) {
+    uint8_t d[80];
+    sockaddr_in from;
+    socklen_t fl = sizeof(from);
+    const int n = recvfrom(g_sock, d, sizeof(d), 0, (sockaddr*)&from, &fl);
+    if (n < 0) { delayMs(10); continue; }
+    const uint32_t us = (uint32_t)esp_timer_get_time();
+    if (n < 5 || n > 69 || d[0] != 'D' || d[1] != 'L' || (d[2] != 'K' && d[2] != 'M')) continue;
+    if (d[2] == 'M' && n > 5 && firstTime(from.sin_addr.s_addr, from.sin_port, d[3] | (d[4] << 8))) g_midiOut(d + 5, n - 5);
+    g_lastMs = millis();
+    if (!g_wanted) { g_wanted = true; mainWake(); }
+    uint8_t a[10] = {'D', 'L', 'A', d[3], d[4], (uint8_t)(g_live ? 1 : 0), (uint8_t)us, (uint8_t)(us >> 8), (uint8_t)(us >> 16), (uint8_t)(us >> 24)};
+    sendto(g_sock, a, sizeof(a), 0, (sockaddr*)&from, fl);
+  }
 }
 
 // Bluetooth off before sleep off, and the other way round: both at once abort the chip.
@@ -80,24 +64,21 @@ void liveBegin(LiveMidiFn midi) {
   a.sin_port = htons(LIVE_PORT);
   a.sin_addr.s_addr = INADDR_ANY;
   if (g_sock < 0 || bind(g_sock, (sockaddr*)&a, sizeof(a)) < 0) { blog("Live: UDP-Port %u nicht verfuegbar", LIVE_PORT); g_sock = -1; return; }
-  timeval tv = {0, 200000};
-  setsockopt(g_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-  if (!g_cfg.bleOn) { netSleep(false); startTask(); }  // without Bluetooth there is no reason to sleep at all
+  if (!g_cfg.bleOn) { netSleep(false); g_live = true; }   // without Bluetooth there is no reason to sleep at all
+  xTaskCreate(liveTask, "live", 3072, nullptr, 10, nullptr);
 }
 
 void livePoll(bool busy) {
-  if (g_sock < 0) return;
-  if (!g_task) for (int i = 0; i < 8 && receiveOne(MSG_DONTWAIT); i++) {}
-  if (!g_cfg.bleOn || busy) return;
+  if (g_sock < 0 || !g_cfg.bleOn || busy) return;
   // Signed: the live task may set g_lastMs after millis() was read here, which must not count as a huge pause.
   if (g_wanted && (int32_t)(millis() - g_lastMs) > (int32_t)LIVE_HOLD_MS) g_wanted = false;
   if (g_wanted && !g_live && !bleConnected()) {
     radioQuiet(true);
-    startTask();
+    netTxPower(60);   // measured on a C3 board: fewer late packets at 15 dBm than at full power (20 dBm)
+    g_live = true;
     blog("Live: an (Bluetooth pausiert)");
   } else if (!g_wanted && g_live) {
     g_live = false;
-    while (g_task) delayMs(5);
     netTxPower(78);
     radioQuiet(false);
     blog("Live: aus (Bluetooth wieder an)");

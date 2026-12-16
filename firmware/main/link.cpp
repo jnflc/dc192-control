@@ -5,6 +5,7 @@
 
 #include <string.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
 #include <freertos/task.h>
 #include "driver/gpio.h"
 #include "driver/uart.h"
@@ -81,41 +82,25 @@ static void pinsDrive() {
 }
 #endif
 
-void linkBegin(uint32_t baud) {
-  imgBegin();
-  releaseUsbPads();
-  uart_config_t cfg = {};
-  cfg.baud_rate = (int)baud;
-  cfg.data_bits = UART_DATA_8_BITS;
-  cfg.parity = UART_PARITY_DISABLE;
-  cfg.stop_bits = UART_STOP_BITS_1;
-  cfg.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
-  cfg.source_clk = UART_SCLK_APB;
-  uart_driver_install(LINK, 32768, 1024, 0, nullptr, 0);
-  uart_param_config(LINK, &cfg);
-  pinsListen();
-}
+static QueueHandle_t g_events = nullptr;   // from the UART driver, and from linkStartSend()
 
-void linkPoll() {
+static void listen() {
   static uint8_t buf[512];
-  if (g_txState == 1) return;
-  size_t avail = 0;
-  uart_get_buffered_data_len(LINK, &avail);
-  while (avail) {
-    int n = uart_read_bytes(LINK, buf, avail > sizeof(buf) ? sizeof(buf) : avail, 0);
-    if (n <= 0) break;
+  uart_event_t e;
+  xQueueReceive(g_events, &e, pdMS_TO_TICKS(500));
+  for (int n; g_txState != 1 && (n = uart_read_bytes(LINK, buf, sizeof(buf), 0)) > 0;) {
     linkFeed((const char*)buf, n);
     g_rxLastMs = millis();
-    avail -= n;
   }
   if (millis() - g_rxLastMs > 1000) imgIdle();
 }
 
-// ---------- send ----------
-static void sendTask(void*) {
+static void sendImage() {
   static const char* hx = "0123456789ABCDEF";
   static const char HDR[] = "5A5A5A5A";
   static char pk[8 + 4 + IMG_PACKET * 2 + 10];
+  ImgView img;
+  uart_set_stop_bits(LINK, UART_STOP_BITS_2);   // like the original software, which sends without pauses
   pinsDrive();
   delayMs(5);
   for (int i = 0; i < (int)IMG_PACKETS && !g_txAbort; i++) {
@@ -123,7 +108,7 @@ static void sendTask(void*) {
     int k = 0;
     memcpy(pk, HDR, 8); k = 8;
     pk[k++] = hx[(a >> 12) & 15]; pk[k++] = hx[(a >> 8) & 15]; pk[k++] = hx[(a >> 4) & 15]; pk[k++] = hx[a & 15];
-    for (int j = 0; j < (int)IMG_PACKET; j++) { uint8_t v = g_img[a + j]; pk[k++] = hx[v >> 4]; pk[k++] = hx[v & 15]; }
+    for (int j = 0; j < (int)IMG_PACKET; j++) { uint8_t v = img.data[a + j]; pk[k++] = hx[v >> 4]; pk[k++] = hx[v & 15]; }
     memset(pk + k, 'N', 10); k += 10;
     uart_write_bytes(LINK, pk, k);
     uart_wait_tx_done(LINK, pdMS_TO_TICKS(2000));
@@ -139,10 +124,35 @@ static void sendTask(void*) {
   }
   esp_rom_delay_us(100);
   pinsListen();
+  uart_set_stop_bits(LINK, UART_STOP_BITS_1);
   uart_flush_input(LINK);
-  g_txState = g_txAbort ? 3 : 2;
-  linkEmit("txend", g_txPos, g_txAbort ? 0 : 1);
-  vTaskDelete(nullptr);
+  xQueueReset(g_events);
+  const bool aborted = g_txAbort;
+  g_txState = aborted ? 3 : 2;
+  linkEmit("txend", g_txPos, aborted ? 0 : 1);
+}
+
+static void linkTask(void*) {
+  for (;;) {
+    if (g_txState == 1) sendImage();
+    else listen();
+  }
+}
+
+void linkBegin(uint32_t baud) {
+  imgBegin();
+  releaseUsbPads();
+  uart_config_t cfg = {};
+  cfg.baud_rate = (int)baud;
+  cfg.data_bits = UART_DATA_8_BITS;
+  cfg.parity = UART_PARITY_DISABLE;
+  cfg.stop_bits = UART_STOP_BITS_1;
+  cfg.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+  cfg.source_clk = UART_SCLK_APB;
+  uart_driver_install(LINK, 8192, 1024, 20, &g_events, 0);   // 2 s of data: erasing flash can hold up the task that long
+  uart_param_config(LINK, &cfg);
+  pinsListen();
+  xTaskCreatePinnedToCore(linkTask, "link", 5120, nullptr, 5, nullptr, portNUM_PROCESSORS > 1 ? 1 : 0);
 }
 
 bool linkStartSend(uint32_t gapMs) {
@@ -151,7 +161,8 @@ bool linkStartSend(uint32_t gapMs) {
   g_txAbort = false;
   g_txPos = 0;
   g_txState = 1;
-  xTaskCreatePinnedToCore(sendTask, "dc192tx", 6144, nullptr, 5, nullptr, portNUM_PROCESSORS > 1 ? 1 : 0);
+  const uart_event_t wake = {};
+  xQueueSend(g_events, &wake, 0);   // if the queue is full, the link task is awake anyway
   return true;
 }
 

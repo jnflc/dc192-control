@@ -17,11 +17,13 @@ void bleBegin(const Str& name, BleMidiFn midi);
 void bleEnd();
 void bleStart();
 bool bleConnected();
-// Next complete command line received over BLE (without '\n'); false if none.
-bool bleReadLine(Str& line);
+uint32_t bleClient();   // number of the current connection, 0 = none
+// Everything received over BLE since the last call; false if nothing.
+bool bleRead(Str& data);
 
-// Output that sends to the connected BLE client, line by line.
+// Output that sends to the connected BLE client in pieces as large as the connection allows; flush() sends the rest.
 class BleOut : public Out {
+  bool lost = false;   // the client does not take anything any more: drop the rest of this answer
  public:
   void write(const char* b, size_t n) override;
   void flush();

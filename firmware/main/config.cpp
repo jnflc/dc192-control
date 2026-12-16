@@ -45,7 +45,7 @@ void cfgLoad() {
   g_cfg.apFallback = P.getBool("ap", true);
   g_cfg.apSsid = P.getString("ap_ssid", "DC192-Bridge");
   g_cfg.apPass = P.getString("ap_pass", "dc192bridge");
-  g_cfg.txGap = P.getInt("tx_gap", 50);
+  g_cfg.txGap = P.getInt("tx_gap", 0);
   g_cfg.baud = P.getInt("baud", 37500);
   g_cfg.midiPin = P.getInt("midi_pin", DEFAULT_MIDI_PIN);
   if (!g_cfg.wifiOn && !g_cfg.bleOn) g_cfg.bleOn = true;  // never lock ourselves out

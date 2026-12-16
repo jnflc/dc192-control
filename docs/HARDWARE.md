@@ -34,7 +34,7 @@ Alle Einstellungen liegen im Flash der Bridge (NVS) und lassen sich aus beiden A
 | `ap` | 1 | eigenes Netz öffnen, wenn das Heimnetz nicht erreichbar ist |
 | `ap_ssid` / `ap_pass` | `DC192-Bridge` / `dc192bridge` | eigenes Netz; leeres Passwort = offenes Netz, sonst 8–63 Zeichen |
 | `host` | `dc192` | Hostname, erreichbar als `dc192.local` |
-| `tx_gap` | 50 | Pause zwischen zwei Paketen beim Senden ans Pult (ms, 0–1000) |
+| `tx_gap` | 0 (bis 3.6: 50) | Pause zwischen zwei Paketen beim Senden ans Pult (ms, 0–1000). Ein früher gespeicherter Wert bleibt |
 | `baud` | 37500 | Baudrate zum Pult |
 | `midi_pin` | 0 (C3) / 17 (S3) | GPIO des DIN-MIDI-Ausgangs |
 
@@ -118,6 +118,9 @@ Einmalig nötig: der Umstieg von Firmware vor 3.3 per USB (C3 wegen der neuen Pa
 | `RX` | Empfangszustand zurücksetzen |
 | `GET` | Abbild ausgeben (`# IMG BEGIN`, 512 × `P aaaa <hex>`, `# IMG END`) |
 | `PUT aaaa <256 hex>` | 128 Byte ins Abbild schreiben |
+| `BIN` | fragt nach binären Blöcken (`# OK bin 2048` = größter Block), ab 4.0; ältere Firmware antwortet `# ERR unknown …` |
+| `GETB` | Abbild binär ausgeben: `# IMGB 65536`, Zeilenende, 65 536 Byte, `# IMG END`, ab 4.0 |
+| `PUTB <adresse hex> <n>` | danach folgen n Byte fürs Abbild; Antwort `# OK aaaa` wie bei `PUT`, ab 4.0 |
 | `SEND [pause_ms]` | Abbild an das Pult senden (ohne Angabe: `tx_gap`) |
 | `ABORT` | Senden abbrechen |
 | `WIFI ssid<TAB>passwort` / `WIFIOFF` | Heimnetz setzen/löschen (alt, wie `SET ssid`/`SET pass`) |
@@ -128,8 +131,11 @@ Einmalig nötig: der Umstieg von Firmware vor 3.3 per USB (C3 wegen der neuen Pa
 | `WIFISCAN` | WLAN-Netze in Reichweite (`# SCAN [{"ssid","rssi","ch","open"},…]` oder `# ERR scan: …`) |
 | `OTA BEGIN <größe>` | Firmware-Update starten (`# OK ota begin` / `# ERR ota: …`), ab 3.3 |
 | `OTA W <offset hex> <hex>` | bis 512 Byte schreiben, Offset muss lückenlos folgen (`# OK ota <offset>`) |
+| `OTAB <offset hex> <n>` | wie `OTA W`, danach folgen n Byte; ab 4.0 |
 | `OTA END` | Abbild prüfen, als Startabbild setzen und neu starten (`# OK ota end`) |
 | `OTA ABORT` | Update abbrechen |
+
+Die binären Befehle brauchen halb so viele Daten wie die Hex-Befehle. Die Apps benutzen sie nur über Bluetooth: Am UART-Anschluss können Ereigniszeilen dazwischenkommen. Fehlt der Rest eines Blocks 5 s lang, verwirft ihn die Bridge (`# ERR bin: unvollstaendig`).
 
 Ereignisse: `# EV rx n idx`, `# EV rxend n komplett`, `# EV tx pos gesamt`, `# EV txend pos ok`.
 
@@ -181,6 +187,9 @@ mDNS: `<host>.local`, Dienst `_dc192._tcp`. Eigenes Netz: **DC192-Bridge**, Pass
 
 - Gebaut wird mit ESP-IDF v6.0.3: in dessen Terminal `python build.py` im Ordner `firmware/`. Ergebnis in `firmware/out/`. PlatformIO wird nicht mehr gebraucht; ältere Angaben dazu gelten bis 3.6.0.
 - HTTP-API, Befehle, Bluetooth-Dienste, Einstellungen, Pult-Abbild und Flash-Aufteilung sind wie bei 3.6.0. Der Bootloader ist weiter der von 3.6.0 (`firmware/boot/`), weil Updates per Funk ihn nicht austauschen.
+- **Aufbau:** Drei eigene Tasks. `main` führt alles aus, was die Apps wollen, und schläft, bis es etwas zu tun gibt. `link` empfängt und sendet am Pult-Anschluss, unabhängig davon, womit `main` gerade beschäftigt ist. `live` nimmt MIDI per UDP an. Nicht gebrauchte Teile von ESP-IDF sind in `sdkconfig.defaults` abgeschaltet (TLS, Zertifikate, Bluetooth-Suche, weitere WLAN-Anmeldeverfahren); WPA2 und WPA3 im Heimnetz bleiben.
+- **WLAN nach dem Start:** Die Bridge merkt sich den letzten WLAN-Sender, wenn er gut zu empfangen war (ab −75 dBm), und verbindet sich direkt mit ihm. Das dauert unter 1 s statt 5 s. Antwortet er 2,5 s lang nicht, sucht sie wie bisher nach allen.
+- **Senden ans Pult** ohne Pause und mit 2 Stoppbits wie die Originalsoftware: rechnerisch 42 s statt 64 s. Am Pult noch nicht geprüft; bricht das Schreiben ab, in der App die Sendepause wieder auf 50 ms stellen.
 - **Rückfall:** Nach einem Update bestätigt sich die neue Firmware erst, wenn sie 15 s läuft und eine App sie erreicht hat, oder vor einem gewollten Neustart. Startet die Bridge vorher neu (Absturz, Strom weg), läuft wieder die vorige Firmware.
 - Zurück auf 3.6.0: in der App `dc192-bridge-<board>-app.bin` aus Release v1.15.0 aufspielen.
 - Tests ohne Hardware: `firmware/test/run_host_tests.py` und `firmware/test/emulator.py` (QEMU; ohne WLAN, Bluetooth und Pult-Timing).

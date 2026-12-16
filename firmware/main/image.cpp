@@ -1,5 +1,7 @@
 #include "image.h"
 #include <esp_partition.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <nvs.h>
 #include <sdkconfig.h>
 #include <string.h>
@@ -15,6 +17,14 @@ static esp_partition_mmap_handle_t g_mapH;
 static uint8_t g_cur = 0;
 static bool g_dirty = false;             // the free slot is not erased
 static bool g_open = false;              // a new image is being written
+
+static uint8_t g_views[2] = {0, 0};      // ImgView objects per slot
+static SemaphoreHandle_t g_mtx = nullptr;
+
+ImgLock::ImgLock() { xSemaphoreTakeRecursive(g_mtx, portMAX_DELAY); }
+ImgLock::~ImgLock() { xSemaphoreGiveRecursive(g_mtx); }
+ImgView::ImgView() { ImgLock l; slot = g_cur; data = g_img; g_views[slot]++; }
+ImgView::~ImgView() { ImgLock l; g_views[slot]--; }
 
 static bool mapFlash() {
   const void* m = nullptr;
@@ -38,6 +48,7 @@ static bool isBlank(const uint8_t* p, size_t n) {
 }
 
 static void eraseFree() {
+  if (g_views[g_cur ^ 1]) return;        // still being read; imgWrite() refuses meanwhile
   esp_err_t e = esp_partition_erase_range(g_part, freeAt(), IMG_SIZE);
   flashChanged();
   if (e == ESP_OK) g_dirty = false;
@@ -45,6 +56,7 @@ static void eraseFree() {
 }
 
 void imgBegin() {
+  if (!g_mtx) g_mtx = xSemaphoreCreateRecursiveMutex();
   g_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr);
   if (!g_part || g_part->size < 2 * IMG_SIZE || !mapFlash()) {
     g_part = nullptr;
@@ -63,13 +75,15 @@ void imgBegin() {
 }
 
 void imgNew() {
+  ImgLock l;
   if (!g_part) return;
   g_open = true;
   if (g_dirty) eraseFree();
 }
 
 bool imgWrite(uint32_t at, const uint8_t* b, size_t n) {
-  if (!g_part || at + n > IMG_SIZE) return false;
+  ImgLock l;
+  if (!g_part || at + n > IMG_SIZE || g_views[g_cur ^ 1]) return false;
   const uint8_t* f = g_map + freeAt() + at;
   g_open = true;
   if (!isBlank(f, n)) return memcmp(f, b, n) == 0;   // flash can only be written once after an erase
@@ -80,6 +94,7 @@ bool imgWrite(uint32_t at, const uint8_t* b, size_t n) {
 }
 
 bool imgCommit() {
+  ImgLock l;
   if (!g_part) return false;
   uint8_t s = g_cur ^ 1;
   nvs_handle_t p;
@@ -95,5 +110,6 @@ bool imgCommit() {
 }
 
 void imgIdle() {
+  ImgLock l;
   if (g_part && g_dirty && !g_open) eraseFree();
 }

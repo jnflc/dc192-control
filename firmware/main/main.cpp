@@ -5,9 +5,15 @@
 //  - MIDI out (DIN, 31250 baud, midi.cpp), also fed by the BLE-MIDI service and by UDP with low latency (live.cpp)
 //  - all settings in NVS, changeable with SET/CFG or /api/config (config.cpp)
 //  - firmware update over the air: POST /api/update or OTA BEGIN/W/END on the command line (ota.cpp)
+//
+// Tasks, besides those of the system (WLAN, Bluetooth, HTTP server):
+//  - main: everything the apps ask for, one after the other, and the watch over the radio; sleeps until there is work
+//  - link: the RS-485 pins, receiving and sending (link.cpp); it shares the image with the main task (image.h)
+//  - live: MIDI over UDP, with high priority (live.cpp)
 
 #include <driver/gpio.h>
 #include <driver/uart.h>
+#include <driver/uart_select.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <nvs_flash.h>
@@ -49,19 +55,23 @@ static void pcBegin() {
   cfg.source_clk = UART_SCLK_APB;
   uart_driver_install(PC, 16384, 4096, 0, nullptr, 0);
   uart_param_config(PC, &cfg);
+  uart_set_select_notif_callback(PC, [](uart_port_t, uart_select_notif_t what, BaseType_t* woken) { if (what == UART_SELECT_READ_NOTIF) mainWakeFromIsr(woken); });
   uart_set_pin(PC, PIN_PC_TX, PIN_PC_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
   gpio_set_pull_mode((gpio_num_t)PIN_PC_RX, GPIO_PULLUP_ONLY);   // no noise when nothing is connected
 }
 
 static void pcPoll() {
-  static Str line;
-  char b[256];
-  for (int n; (n = uart_read_bytes(PC, b, sizeof(b), 0)) > 0;) {
-    for (int i = 0; i < n; i++) {
-      if (b[i] == '\n') { handleLine(line, g_pc); line.clear(); g_reached = true; }
-      else if (b[i] != '\r') line += b[i];
-    }
+  static Session session;
+  static Str data;
+  data.resize(512);
+  int n;
+  while ((n = uart_read_bytes(PC, &data[0], data.size(), 0)) > 0) {
+    data.resize(n);
+    if (data.find('\n') != Str::npos) g_reached = true;
+    session.feed(data, g_pc);
+    data.resize(512);
   }
+  session.feed("", g_pc);
 }
 #endif
 
@@ -88,6 +98,7 @@ static void rescueCheck() {
 }
 
 static void setup() {
+  mainWaitBegin();
 #if HAS_SERIAL_CONSOLE
   pcBegin();
 #endif
@@ -111,10 +122,6 @@ static void setup() {
 #endif
   if (g_cfg.bleOn) bleBegin(g_cfg.bleName, midiSend);
   netStart();
-#if HAS_SERIAL_CONSOLE
-  if (netUp()) g_pc.printf("# WIFI %s %s ip=%s\n", netAp() ? "ap" : "sta", (netAp() ? g_cfg.apSsid : g_cfg.ssid).c_str(),
-                           (netAp() ? netApIp() : netIp()).c_str());
-#endif
   if (netUp()) { httpBegin(); liveBegin(midiSend); }
   esp_task_wdt_add(nullptr);   // restarts the bridge if the main loop hangs
 #if HAS_SERIAL_CONSOLE
@@ -128,21 +135,28 @@ static void loop() {
 #if HAS_SERIAL_CONSOLE
   pcPoll();
 #endif
-  static bool bleWas = false;
-  if (bleConnected() != bleWas) { bleWas = !bleWas; blog("Bluetooth: %s", bleWas ? "App verbunden" : "App getrennt"); }
-  if (g_cfg.bleOn) {
-    Str l;
-    while (bleReadLine(l)) { handleLine(l, g_bleOut); g_bleOut.flush(); }
+  static uint32_t client = 0;
+  static Session ble;
+  if (bleClient() != client) {
+    if (client) blog("Bluetooth: App getrennt");
+    client = bleClient();
+    if (client) blog("Bluetooth: App verbunden");
+    ble.reset();
   }
-  linkPoll();
+  if (client) {
+    static Str data;
+    bleRead(data);
+    ble.feed(data, g_bleOut);
+    g_bleOut.flush();
+  }
   const bool busy = g_txState == 1 || otaActive() || restartPending();
   if (netUp()) { httpPoll(); livePoll(busy); }
   netWatch(busy);
   rescueCheck();
-  if (netReached() || bleWas) g_reached = true;
+  if (netReached() || client) g_reached = true;
   if (g_reached && millis() - readyMs > 15000) fwConfirm();
   if (restartDue()) esp_restart();
-  delayMs(1);
+  mainWait(100);
 }
 
 extern "C" void app_main() {

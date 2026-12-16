@@ -21,6 +21,10 @@ SLOT = {"c3": 0x1E0000, "s3": 0x640000}
 
 def build(board, usb=False):
     out = HERE / "build" / (board + "-usb" * usb)
+    # idf.py keeps an existing configuration even if the defaults have changed
+    cfg = out / "sdkconfig"
+    if cfg.exists() and any(f.stat().st_mtime > cfg.stat().st_mtime for f in HERE.glob("sdkconfig.defaults*")):
+        cfg.unlink()
     idf = [sys.executable, str(pathlib.Path(os.environ["IDF_PATH"]) / "tools" / "idf.py")]
     subprocess.run(idf + ["-B", str(out), "-D", f"SDKCONFIG={(out / 'sdkconfig').as_posix()}", "-D", f"IDF_TARGET={CHIPS[board]}",
                           "-D", f"DC192_KEEP_USB={int(usb)}", "build"],

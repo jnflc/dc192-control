@@ -16,7 +16,7 @@ static const uint16_t LIVE_PORT = 1920;
 typedef void (*LiveMidiFn)(const uint8_t* b, size_t n);
 
 void liveBegin(LiveMidiFn midi);
-void livePoll(bool busy);   // call from loop(); busy = no mode change now (transfer or update running)
+void livePoll(bool busy);   // call from the main loop; busy = no mode change now (transfer or update running)
 bool liveActive();
 // Pauses Bluetooth and WLAN modem sleep (frees ~60 KB RAM) or restores them; used by live mode and WLAN updates.
 void radioQuiet(bool on);
