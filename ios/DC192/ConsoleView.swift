@@ -194,7 +194,7 @@ struct ConsoleView: View {
                 Button("Datei öffnen", systemImage: "folder") { state.importingFile = true }
                 Button("Letzten Pult-Stand aus der Bridge laden", systemImage: "clock.arrow.circlepath") { state.requestLoadBridge() }
             } header: {
-                Text("Sicherungen")
+                Text("Sicherung")
             } footer: {
                 Text("Bei jedem Lesen legt die App außerdem eine Sicherung in der App „Dateien“ unter „DC-192“ ab.")
             }
@@ -208,7 +208,7 @@ struct ConsoleView: View {
                 }
                 NavigationLink("Joystick", value: ConsoleRoute.joystick)
             } header: {
-                Text("Einstellungen des Pults")
+                Text("Pult-Einstellungen")
             } footer: {
                 Text("Sie gehören zum Pult-Speicher und gelten erst nach dem Senden.")
             }

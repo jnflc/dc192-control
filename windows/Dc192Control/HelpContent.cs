@@ -26,9 +26,9 @@ Achtung: Schreiben ersetzt den gesamten Pult-Speicher. Vorher lesen = Sicherung.
 • Arbeitsablauf: „Vom Pult lesen“ → Szenen bearbeiten → „An Pult senden“.
 • 30 Bänke × 8 Szenen. Jede Szene enthält 192 Kanalwerte (DMX 1–192; am Pult 12 FIXTURE-Tasten × 16 Kanäle).
 • Unter jeder Szenennummer siehst du die Farben der Szene oder „leer“. Eine leere Szene wird angelegt, sobald du einen Regler bewegst. „Leeren“ macht eine Szene wieder leer.
-• „Alle Szenen“ zeigt alle 30 Bänke untereinander. Klicke Szenen oder ganze Bänke an, um sie auszuwählen, und kopiere oder leere sie zusammen oder hänge sie an einen Chase an. Doppelklick öffnet eine Szene, Rechtsklick zeigt alle Befehle.
+• „Alle Szenen“ zeigt alle 30 Bänke untereinander. Ein Klick öffnet eine Szene. Mit „Auswählen“ (oder Strg+Klick) markierst du einzelne Szenen oder ganze Bänke und leerst oder kopierst sie zusammen oder fügst sie zu einem Chase hinzu. Nach dem Kopieren klickst du auf die Szene, ab der eingefügt werden soll. Rechtsklick zeigt alle Befehle.
 • Mehrere Szenen einfügen: nach dem Kopieren die Szene auswählen, ab der sie stehen sollen, dann „Einfügen“.
-• Tasten in „Alle Szenen“: Strg+C kopieren, Strg+V einfügen, Entf leeren, Strg+A alle belegten auswählen, Esc Auswahl aufheben.
+• Tasten in „Alle Szenen“: Strg+C kopieren, Strg+V einfügen, Entf leeren, Strg+A alle belegten auswählen, Esc Auswahl beenden.
 • Die Pfeile oben (Strg+Z, Strg+Y) nehmen Änderungen an Szenen, Chases, Geräten und Pult-Einstellungen zurück und stellen sie wieder her, bis die App beendet wird.
 • Ist „An Pult senden“ orange, hast du Änderungen, die noch nicht am Pult sind.
 • Die App speichert den aktuellen Stand automatisch. Jeder gelesene Pult-Stand wird zusätzlich unter Dokumente\DC-192 Sicherungen abgelegt.

@@ -112,11 +112,11 @@ public sealed partial class MainWindow
         }
         Add(Content, VirtualKey.Z, VirtualKeyModifiers.Control, Undo);
         Add(Content, VirtualKey.Y, VirtualKeyModifiers.Control, Redo);
-        Add(OverviewPage, VirtualKey.Delete, VirtualKeyModifiers.None, () => ClearScenes(Selected));
-        Add(OverviewPage, VirtualKey.C, VirtualKeyModifiers.Control, () => CopyScenes(Selected));
-        Add(OverviewPage, VirtualKey.V, VirtualKeyModifiers.Control, () => { if (_selection.Count > 0) PasteScenes(_selection.Min()); });
+        Add(OverviewPage, VirtualKey.Delete, VirtualKeyModifiers.None, () => { if (_selecting) ClearScenes(Selected); });
+        Add(OverviewPage, VirtualKey.C, VirtualKeyModifiers.Control, () => { if (_selecting) CopyScenes(Selected); });
+        Add(OverviewPage, VirtualKey.V, VirtualKeyModifiers.Control, () => { if (_clip.Count > 0) SetOverviewMode(placing: true); });
         Add(OverviewPage, VirtualKey.A, VirtualKeyModifiers.Control, () => SelectScenes(Recorded));
-        Add(OverviewPage, VirtualKey.Escape, VirtualKeyModifiers.None, () => SelectScenes(Array.Empty<int>()));
+        Add(OverviewPage, VirtualKey.Escape, VirtualKeyModifiers.None, () => SetOverviewMode());
     }
 
     // ===================== one or several scenes =====================
@@ -142,7 +142,7 @@ public sealed partial class MainWindow
         if (rec.Count == 0) return;
         var used = Enumerable.Range(0, Dc192Image.Chases).Where(c => _img.ChaseSteps(c).Intersect(rec).Any()).Select(c => $"{c + 1}").ToList();
         EditScenes(img => rec.ForEach(img.EraseScene));
-        SelectScenes(Array.Empty<int>());
+        SetOverviewMode();
         ShowInfo((rec.Count == 1 ? Dc192Image.SceneName(rec[0]) : Scenes(rec.Count)) + " geleert." +
                  (used.Count > 0 ? $" Noch verwendet in Chase {string.Join(", ", used)}." : ""), InfoBarSeverity.Success, undo: true);
     }
@@ -157,9 +157,9 @@ public sealed partial class MainWindow
     {
         if (list.Count == 0) return;
         _clip = list.OrderBy(s => s).Select(s => _img.IsRecorded(s) ? _img.GetScene(s) : null).ToList();
-        SelectScenes(Array.Empty<int>());
-        ShowInfo($"{(list.Count == 1 ? Dc192Image.SceneName(list[0]) : Scenes(list.Count))} kopiert. Wähle die Szene, {(list.Count == 1 ? "in die" : "ab der")} eingefügt werden soll, und klicke auf „Einfügen“.",
-            InfoBarSeverity.Informational);
+        if (OverviewPage.Visibility == Visibility.Visible) { SetOverviewMode(placing: true); return; }   // the next click says where
+        UpdateSceneActions();
+        ShowInfo($"{Dc192Image.SceneName(list[0])} kopiert. Wähle eine andere Szene und klicke auf „Einfügen“.", InfoBarSeverity.Informational);
     }
 
     /// <summary>Pastes the copied scenes one after another, beginning at <paramref name="start"/>.</summary>
@@ -172,7 +172,7 @@ public sealed partial class MainWindow
             for (int i = 0; i < fit.Count; i++)
                 if (fit[i] is { } v) img.SetScene(start + i, v); else img.EraseScene(start + i);
         });
-        SelectScenes(Array.Empty<int>());
+        SetOverviewMode();
         ShowInfo((fit.Count == 1 ? $"In {Dc192Image.SceneName(start)} eingefügt." : $"{Scenes(fit.Count)} ab {Dc192Image.SceneName(start)} eingefügt.") +
                  (fit.Count < _clip.Count ? $" Für die übrigen {_clip.Count - fit.Count} war dahinter kein Platz." : ""), InfoBarSeverity.Success, undo: true);
     }
@@ -184,7 +184,7 @@ public sealed partial class MainWindow
         if (fit.Count == 0) { ShowInfo("Ein Chase hat höchstens 240 Steps.", InfoBarSeverity.Warning); return; }
         steps.AddRange(fit);
         EditScenes(img => img.SetChaseSteps(chase, steps));
-        SelectScenes(Array.Empty<int>());
+        SetOverviewMode();
         ShowInfo($"{Scenes(fit.Count)} zu Chase {chase + 1} hinzugefügt." + (fit.Count < scenes.Count ? " Mehr als 240 Steps passen nicht hinein." : ""), InfoBarSeverity.Success, undo: true);
     }
 
@@ -206,6 +206,7 @@ public sealed partial class MainWindow
             if (open) Item("Bearbeiten", true, () => OpenScene(s));
             Item("Kopieren", rec, () => CopyScenes(new[] { s }));
             Item(_clip.Count > 1 ? $"{Scenes(_clip.Count)} ab hier einfügen" : "Einfügen", _clip.Count > 0, () => PasteScenes(s));
+            if (open) Item("Auswählen", true, () => SelectScenes(_selection.Append(s)));
             Item("Alle Kanäle auf 0", true, () => DarkenScene(s));
             Item("Leeren", rec, () => ClearScenes(new[] { s }));
         }
@@ -258,9 +259,11 @@ public sealed partial class MainWindow
     }
 
     // ===================== page "Alle Szenen" =====================
+    // Works like on the iPad: a click opens a scene; "Auswählen" turns clicks into a selection; after copying, the next click says where.
     private ToggleButton[]? _tiles;
+    private readonly List<(TextBlock Label, CheckBox Check)> _bankHeads = new();
     private readonly HashSet<int> _selection = new();
-    private (int Scene, long Time) _lastClick = (-1, 0);
+    private bool _selecting, _placing;
 
     private List<int> Selected => _selection.OrderBy(s => s).ToList();
 
@@ -270,8 +273,8 @@ public sealed partial class MainWindow
         ScenesPage.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         if (!show) return;
         if (_tiles == null) BuildOverview();
+        SetOverviewMode();
         RefreshOverview();
-        SelectScenes(Array.Empty<int>());
         int bank = _bank;
         DispatcherQueue.TryEnqueue(() => ((FrameworkElement)OverviewRows.Children[bank]).StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false }));
     }
@@ -287,7 +290,10 @@ public sealed partial class MainWindow
             int bank = b;
             var row = new Grid { ColumnSpacing = 6 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
-            var all = new Button { Content = $"Bank {b + 1}", HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+            var label = new TextBlock { Text = $"Bank {b + 1}", VerticalAlignment = VerticalAlignment.Center };
+            var all = new CheckBox { Content = $"Bank {b + 1}", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+            _bankHeads.Add((label, all));
+            row.Children.Add(label);
             ToolTipService.SetToolTip(all, "Ganze Bank auswählen");
             AutomationProperties.SetName(all, $"Ganze Bank {b + 1} auswählen");
             all.Click += (_, _) =>
@@ -328,13 +334,20 @@ public sealed partial class MainWindow
         UpdateSceneActions();
     }
 
-    /// <summary>A click adds the scene to the selection or takes it out; two quick clicks open it.</summary>
     private void TileClicked(int s)
     {
-        long now = Environment.TickCount64;
-        if (_lastClick.Scene == s && now - _lastClick.Time < 450) { _lastClick = (-1, 0); OpenScene(s); return; }
-        _lastClick = (s, now);
-        if (!_selection.Remove(s)) _selection.Add(s);
+        bool ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (_placing) PasteScenes(s);
+        else if (_selecting || ctrl) SelectScenes(_selection.Contains(s) ? _selection.Where(x => x != s) : _selection.Append(s));
+        else OpenScene(s);
+    }
+
+    /// <summary>Without arguments: back to the state in which a click opens a scene.</summary>
+    private void SetOverviewMode(bool selecting = false, bool placing = false)
+    {
+        _selecting = selecting;
+        _placing = placing;
+        if (!selecting) _selection.Clear();
         UpdateSceneActions();
     }
 
@@ -343,8 +356,7 @@ public sealed partial class MainWindow
         var l = list.ToList();
         _selection.Clear();
         _selection.UnionWith(l);
-        if (_tiles != null) for (int s = 0; s < _tiles.Length; s++) _tiles[s].IsChecked = _selection.Contains(s);
-        UpdateSceneActions();
+        SetOverviewMode(selecting: true);
     }
 
     private void OpenScene(int s)
@@ -363,21 +375,33 @@ public sealed partial class MainWindow
         bool rec = _img.IsRecorded(SceneIdx);
         CopyButton.IsEnabled = ClearButton.IsEnabled = rec;
         PasteButton.IsEnabled = _clip.Count > 0;
-        PasteButton.Content = OverviewPaste.Content = _clip.Count > 1 ? $"{_clip.Count} einfügen" : "Einfügen";
+        PasteButton.Content = _clip.Count > 1 ? $"{_clip.Count} einfügen" : "Einfügen";
+        if (_tiles == null) return;
 
         int n = _selection.Count;
-        OverviewOpen.IsEnabled = n == 1;
-        OverviewCopy.IsEnabled = OverviewChase.IsEnabled = OverviewNone.IsEnabled = n > 0;
-        OverviewPaste.IsEnabled = n > 0 && _clip.Count > 0;
+        OverviewActions.Visibility = Show(_selecting);
+        OverviewCopy.IsEnabled = OverviewChase.IsEnabled = n > 0;
         OverviewClear.IsEnabled = _selection.Any(_img.IsRecorded);
-        OverviewHint.Text = n > 0 ? $"{Scenes(n)} ausgewählt"
-            : _clip.Count > 0 ? "Wähle die Szene, ab der eingefügt werden soll."
-            : "Klicken wählt Szenen oder Bänke aus, Doppelklick öffnet.";
+        OverviewAll.Visibility = Show(_selecting && n == 0);
+        OverviewNone.Visibility = Show(_selecting && n > 0);
+        OverviewMode.Content = _placing ? "Abbrechen" : _selecting ? "Fertig" : "Auswählen";
+        OverviewHint.Text = _placing ? (_clip.Count == 1 ? "Klicke auf die Szene, in die die Kopie soll." : $"Klicke auf die Szene, ab der die {_clip.Count} Szenen eingefügt werden.")
+            : !_selecting ? "Klicken öffnet eine Szene."
+            : n == 0 ? "Szenen oder ganze Bänke anklicken" : $"{n} ausgewählt";
+        OverviewHint.FontWeight = _placing ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+        for (int s = 0; s < _tiles.Length; s++) _tiles[s].IsChecked = _selecting ? _selection.Contains(s) : !_placing && s == SceneIdx;
+        for (int b = 0; b < _bankHeads.Count; b++)
+        {
+            _bankHeads[b].Label.Visibility = Show(!_selecting);
+            _bankHeads[b].Check.Visibility = Show(_selecting);
+            _bankHeads[b].Check.IsChecked = Enumerable.Range(Dc192Image.SceneIndex(b, 0), Dc192Image.ScenesPerBank).All(_selection.Contains);
+        }
+
+        static Visibility Show(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void OverviewOpen_Click(object sender, RoutedEventArgs e) => OpenScene(_selection.First());
+    private void OverviewMode_Click(object sender, RoutedEventArgs e) => SetOverviewMode(selecting: !_selecting && !_placing);
     private void OverviewCopy_Click(object sender, RoutedEventArgs e) => CopyScenes(Selected);
-    private void OverviewPaste_Click(object sender, RoutedEventArgs e) => PasteScenes(_selection.Min());
     private void OverviewClear_Click(object sender, RoutedEventArgs e) => ClearScenes(Selected);
     private void OverviewAll_Click(object sender, RoutedEventArgs e) => SelectScenes(Recorded);
     private void OverviewNone_Click(object sender, RoutedEventArgs e) => SelectScenes(Array.Empty<int>());

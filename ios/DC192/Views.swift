@@ -26,8 +26,8 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .devices: return "lightbulb.2"
         case .scenes: return "square.grid.2x2"
         case .chases: return "repeat"
-        case .control: return "pianokeys"
-        case .console: return "slider.horizontal.3"
+        case .control: return "music.note"
+        case .console: return "gearshape"
         }
     }
 }
@@ -208,7 +208,7 @@ struct ScenesView: View {
     @ViewBuilder private var allColor: some View {
         if state.colorDevices.count > 1, let first = state.colorDevices.first {
             let c = FixtureProfile.color(state.image.scene(state.sceneIndex), base: first.base, roles: first.roles)
-            ColorChooser(title: "Farbe für alle", current: Color(red: c.r, green: c.g, blue: c.b)) { r, g, b in
+            ColorChooser(title: "Farbe für alle Geräte", current: Color(red: c.r, green: c.g, blue: c.b)) { r, g, b in
                 state.applyColor(state.colorDevices, r: r, g: g, b: b)
             }
         }
@@ -307,9 +307,8 @@ struct ControlView: View {
         Form {
             if destName.isEmpty && state.status == nil {
                 Section {
-                    Button { state.openConnection = true } label: {
-                        Label("Keine Verbindung zur Bridge. Die Tasten wirken erst, wenn sie verbunden ist.", systemImage: "exclamationmark.triangle")
-                    }
+                    Label("Keine Verbindung zur Bridge. Die Tasten wirken erst, wenn sie verbunden ist.", systemImage: "exclamationmark.triangle")
+                    Button("Verbindung öffnen") { state.openConnection = true }
                 }
             }
             Section {
@@ -432,7 +431,7 @@ struct ChaseEditorView: View {
                         SceneTile(index: s, background: Color(uiColor: .tertiarySystemFill)) { state.addToChase(chase, [s]) }
                     }
                 }
-                Button("Alle 8 Szenen der Bank \(bank + 1) hinzufügen") { state.addToChase(chase, bankScenes) }
+                Button("Ganze Bank hinzufügen") { state.addToChase(chase, bankScenes) }
             }
             Section {
                 if steps.isEmpty {
@@ -461,7 +460,7 @@ struct ChaseEditorView: View {
                     Text(steps.count == 1 ? "1 Step" : "\(steps.count) Steps")
                     Spacer()
                     if !steps.isEmpty {
-                        Button(editMode.isEditing ? "Fertig" : "Verschieben und löschen") {
+                        Button(editMode.isEditing ? "Fertig" : "Verschieben und entfernen") {
                             withAnimation { editMode = editMode.isEditing ? .inactive : .active }
                         }
                         .font(.body)
@@ -971,7 +970,7 @@ struct HelpView: View {
                 Text("30 Bänke × 8 Szenen mit je 192 DMX-Kanälen. Unter jeder Nummer siehst du die Farben der Szene oder „leer“. „Leeren“ macht die ganze Szene wieder leer. Ein orangefarbener Punkt an „Lesen/Senden“ heißt: Du hast Änderungen, die noch nicht am Pult sind. Die App speichert automatisch; jede gelesene Sicherung liegt in der Dateien-App unter „DC-192“.")
             }
             Section("Mehrere Szenen auf einmal") {
-                Text("„Alle Szenen“ zeigt alle 30 Bänke untereinander. Antippen öffnet eine Szene. Mit „Auswählen“ markierst du einzelne Szenen oder ganze Bänke und leerst oder kopierst sie zusammen oder hängst sie an einen Chase an. Nach dem Kopieren tippst du auf die Szene, ab der eingefügt werden soll.")
+                Text("„Alle Szenen“ zeigt alle 30 Bänke untereinander. Antippen öffnet eine Szene. Mit „Auswählen“ markierst du einzelne Szenen oder ganze Bänke und leerst oder kopierst sie zusammen oder fügst sie zu einem Chase hinzu. Nach dem Kopieren tippst du auf die Szene, ab der eingefügt werden soll.")
                 Text("Der Pfeil oben links nimmt die letzten Änderungen an Szenen, Chases, Geräten und Pult-Einstellungen zurück, bis die App beendet wird.")
             }
             Section("Pult-Einstellungen") {

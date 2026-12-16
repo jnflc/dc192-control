@@ -73,17 +73,23 @@ foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
     Open-Page "Szenen"
     Press "Alle Szenen"
     Save-Shot "windows-$($size[0])-alle-szenen"
+    Press "Auswählen"
     foreach ($s in 2, 3, 4) { Press "Bank 1 · Szene $s" -Toggle }
     Save-Shot "windows-$($size[0])-auswahl"
     Press "Leeren"
     Save-Shot "windows-$($size[0])-geleert"
     Press "Rückgängig"
-    # a real double click opens the scene
+    Press "Auswählen"
+    Press "Ganze Bank 1 auswählen" -Toggle
+    Press "Kopieren"
+    Save-Shot "windows-$($size[0])-ziel-waehlen"
+    Press "Abbrechen"
+    # a real click opens the scene
     $e = $A::FromHandle($h).FindFirst($sub, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, "Bank 1 · Szene 3")))
     $q = $e.Current.BoundingRectangle
     [void][Win]::SetCursorPos($q.X + $q.Width / 2, $q.Y + $q.Height / 2); Start-Sleep -Milliseconds 300
-    foreach ($i in 1, 2) { [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120 }
-    Save-Shot "windows-$($size[0])-doppelklick"
+    [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700
+    Save-Shot "windows-$($size[0])-klick"
 }
 Open-Page "Pult-Einstellungen"
 Press "Neu anfangen …"

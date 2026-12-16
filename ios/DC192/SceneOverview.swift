@@ -272,7 +272,7 @@ struct SceneOverview: View {
         let chosen = selection.sorted()
         return HStack(spacing: 10) {
             Button("Kopieren") { copy(chosen) }.buttonStyle(.bordered)
-            Menu("Zu Chase") {
+            Menu(sizeClass == .regular ? "Zu Chase hinzufügen" : "Zu Chase") {
                 ForEach(0..<Dc192Image.chases, id: \.self) { c in
                     Button("Chase \(c + 1) · \(state.chaseSummary(c))") { state.addToChase(c, chosen); finish() }
                 }

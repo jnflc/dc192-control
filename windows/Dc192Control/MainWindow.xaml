@@ -26,10 +26,10 @@
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE82F;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Szenen" Tag="scenes" IsSelected="True">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9E9;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xF0E2;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Chases" Tag="chases">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B1;" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8EE;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Live-Steuerung" Tag="control">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D6;" /></NavigationViewItem.Icon>
@@ -128,7 +128,6 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <Grid ColumnSpacing="12">
@@ -143,26 +142,27 @@
                         <TextBlock Grid.Column="1" Text="Alle Szenen" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
                         <Grid x:Name="OverviewBarSlot" Grid.Column="2" />
                     </Grid>
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
-                        <Button x:Name="OverviewOpen" Content="Bearbeiten" Click="OverviewOpen_Click" />
-                        <Button x:Name="OverviewCopy" Content="Kopieren" Click="OverviewCopy_Click" />
-                        <Button x:Name="OverviewPaste" Content="Einfügen" Click="OverviewPaste_Click" ToolTipService.ToolTip="Fügt ab der ersten ausgewählten Szene ein" />
-                        <DropDownButton x:Name="OverviewChase" Content="Zu Chase hinzufügen">
-                            <DropDownButton.Flyout><MenuFlyout x:Name="OverviewChases" /></DropDownButton.Flyout>
-                        </DropDownButton>
-                        <Button x:Name="OverviewClear" Content="Leeren" Click="OverviewClear_Click" />
-                    </StackPanel>
-                    <Grid Grid.Row="2" ColumnSpacing="6" MinHeight="38">
+                    <Grid Grid.Row="1" ColumnSpacing="20" MinHeight="40">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="OverviewHint" VerticalAlignment="Center" TextWrapping="Wrap" Opacity="0.85" />
-                        <Button Grid.Column="1" Content="Alle belegten auswählen" Click="OverviewAll_Click" />
-                        <Button x:Name="OverviewNone" Grid.Column="2" Content="Auswahl aufheben" Click="OverviewNone_Click" />
+                        <TextBlock x:Name="OverviewHint" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <StackPanel x:Name="OverviewActions" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Visibility="Collapsed">
+                            <Button x:Name="OverviewCopy" Content="Kopieren" Click="OverviewCopy_Click" />
+                            <DropDownButton x:Name="OverviewChase" Content="Zu Chase hinzufügen">
+                                <DropDownButton.Flyout><MenuFlyout x:Name="OverviewChases" /></DropDownButton.Flyout>
+                            </DropDownButton>
+                            <Button x:Name="OverviewClear" Content="Leeren" Click="OverviewClear_Click" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button x:Name="OverviewAll" Content="Alle belegten" Click="OverviewAll_Click" ToolTipService.ToolTip="Alle belegten Szenen auswählen" />
+                            <Button x:Name="OverviewNone" Content="Keine" Click="OverviewNone_Click" ToolTipService.ToolTip="Auswahl aufheben" />
+                            <Button x:Name="OverviewMode" Content="Auswählen" Click="OverviewMode_Click" />
+                        </StackPanel>
                     </Grid>
-                    <ScrollViewer Grid.Row="3" Margin="0,0,-24,0">
+                    <ScrollViewer Grid.Row="2" Margin="0,0,-24,0">
                         <StackPanel x:Name="OverviewRows" Spacing="6" Margin="0,0,24,16" />
                     </ScrollViewer>
                 </Grid>
