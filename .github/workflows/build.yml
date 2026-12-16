@@ -55,6 +55,37 @@ jobs:
           name: xcodebuild-log
           path: ios/xcodebuild.log
 
+  # AI access of the iPad app: starts it in the simulator and calls the tools. Only on manual runs (slow).
+  ios-mcp-test:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for the simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          brew install xcodegen && xcodegen generate
+          xcodebuild -project DC192.xcodeproj -scheme DC192 -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > xcodebuild.log 2>&1 \
+            || { grep -E "error:|BUILD" xcodebuild.log | sort -u; exit 1; }
+      - name: Test
+        run: |
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print(next(d['udid'] for r,l in sorted(json.load(sys.stdin)['devices'].items(), reverse=True) if 'iOS' in r for d in l if 'iPad' in d['name']))")
+          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID"
+          xcrun simctl install "$ID" ios/build/Build/Products/Debug-iphonesimulator/DC192.app
+          KEY=$(openssl rand -hex 24)
+          SIMCTL_CHILD_DC192_MCP_TOKEN=$KEY xcrun simctl launch "$ID" de.dc192.control
+          sleep 15
+          xcrun simctl io "$ID" screenshot screen.png || true
+          python3 tools/test_mcp.py http://127.0.0.1:19210/mcp "$KEY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-mcp-test
+          path: screen.png
+
   windows:
     runs-on: windows-latest
     needs: firmware

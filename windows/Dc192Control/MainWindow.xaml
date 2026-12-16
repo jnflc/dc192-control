@@ -37,6 +37,9 @@
                 <NavigationViewItem Content="Pult-Einstellungen" Tag="console">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="KI-Zugriff" Tag="ai">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE99A;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Content="Bridge" Tag="connection">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE703;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
@@ -341,6 +344,48 @@
                         <InfoBar x:Name="JoystickBoth" Severity="Warning" IsClosable="False" IsOpen="False" MaxWidth="760" HorizontalAlignment="Left" />
                         <Grid x:Name="JoystickGrid" ColumnSpacing="12" RowSpacing="6" />
                         <Button Content="Alle Joystick-Zuordnungen löschen" Click="JoystickClear_Click" />
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ================= AI ACCESS ================= -->
+                <ScrollViewer x:Name="AiPage" Visibility="Collapsed">
+                    <StackPanel Padding="24,12,24,24" Spacing="16">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="KI-Zugriff" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
+                            <Grid x:Name="AiBarSlot" Grid.Column="1" />
+                        </Grid>
+                        <TextBlock TextWrapping="Wrap" Opacity="0.8" MaxWidth="760" HorizontalAlignment="Left"
+                                   Text="Ein KI-Programm auf diesem PC kann hier Szenen, Chases und Geräte lesen und bearbeiten, zum Beispiel Claude oder ein anderes Programm, das MCP unterstützt. Geändert wird nur der Stand in dieser App. An das Pult geht erst etwas, wenn du das Senden hier bestätigst." />
+                        <ToggleSwitch x:Name="AiSwitch" Header="Zugriff für KI-Programme" OnContent="Ein" OffContent="Aus" Toggled="AiSwitch_Toggled" />
+                        <InfoBar x:Name="AiError" Severity="Error" Title="KI-Zugriff nicht gestartet" IsClosable="False" IsOpen="False" MaxWidth="760" HorizontalAlignment="Left" />
+                        <StackPanel x:Name="AiDetails" Spacing="16">
+                            <ToggleSwitch x:Name="AiLiveSwitch" Header="Live-Steuerung erlauben (Bänke, Szenen, Chases, Auto, Audio und Blackout am Pult auslösen)" OnContent="Ein" OffContent="Aus" Toggled="AiLiveSwitch_Toggled" />
+                            <TextBlock Text="KI-Programm verbinden" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock TextWrapping="Wrap" Opacity="0.8" MaxWidth="760" HorizontalAlignment="Left"
+                                       Text="Füge die Konfiguration in die MCP-Einstellungen deines KI-Programms ein und starte es neu. Für Claude Code gibt es einen fertigen Befehl. Die App wird bei Bedarf automatisch gestartet." />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="Konfiguration kopieren" Style="{StaticResource AccentButtonStyle}" Click="AiCopyConfig_Click" />
+                                <Button Content="Befehl für Claude Code kopieren" Click="AiCopyClaude_Click" />
+                            </StackPanel>
+                            <Expander Header="Verbindung über Adresse und Schlüssel" MaxWidth="760" HorizontalAlignment="Left">
+                                <StackPanel Spacing="12">
+                                    <TextBlock TextWrapping="Wrap" Opacity="0.8" Text="Für Programme, die eine HTTP-Adresse erwarten. Der Schlüssel gehört in den Header „Authorization: Bearer …“. Die Adresse ist nur von diesem PC aus erreichbar." />
+                                    <TextBlock x:Name="AiUrl" IsTextSelectionEnabled="True" FontFamily="Consolas" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Content="Adresse kopieren" Click="AiCopyUrl_Click" />
+                                        <Button Content="Schlüssel kopieren" Click="AiCopyToken_Click" />
+                                        <Button Content="Neuen Schlüssel erzeugen" Click="AiNewToken_Click" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Expander>
+                            <TextBlock Text="Änderungen durch die KI" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <Button x:Name="AiUndoButton" Click="AiUndo_Click" />
+                            <ListView x:Name="AiLog" SelectionMode="None" MaxHeight="260" MaxWidth="760" HorizontalAlignment="Left" />
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
 

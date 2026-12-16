@@ -1,0 +1,523 @@
+{
+  "instructions": "Controls the app for a Botex DC-192 DMX lighting console: 30 banks x 8 scenes, 12 chases, 192 DMX channels. Start with get_overview to learn the devices and which scenes are in use. Edits change only the working copy in the app, not the console; every edit can be undone. Do not overwrite recorded scenes unless the user wants that; prefer empty ones. The console has no scene names, so tell the user which bank and scene you used. send_to_console only opens a dialog in the app, the user confirms it there. If a device name is ambiguous, ask or say which one you used. Reply in the user's language.",
+  "tools": [
+    {
+      "name": "get_overview",
+      "title": "Übersicht",
+      "description": "Devices with address, layout and controllable values, which scenes are recorded (the others are empty and free to use), all chases, console settings and bridge state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Übersicht",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_scenes",
+      "title": "Szenen lesen",
+      "description": "Reads scenes as colours and named values per device, plus raw values of channels that belong to no device.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 240,
+            "items": {
+              "type": "object",
+              "properties": {
+                "bank": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 30
+                },
+                "scene": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8
+                }
+              },
+              "required": [
+                "bank",
+                "scene"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "scenes"
+        ]
+      },
+      "annotations": {
+        "title": "Szenen lesen",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "set_scenes",
+      "title": "Szenen erstellen oder ändern",
+      "description": "Creates or changes one or more scenes in one step: either all changes are applied or none. Devices and channels that are not mentioned keep their value unless start is 'black' or copy_from is given.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 240,
+            "items": {
+              "type": "object",
+              "properties": {
+                "bank": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 30
+                },
+                "scene": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8
+                },
+                "start": {
+                  "type": "string",
+                  "enum": [
+                    "keep",
+                    "black"
+                  ],
+                  "description": "keep (default): change the existing scene; black: start with everything off"
+                },
+                "copy_from": {
+                  "type": "object",
+                  "description": "start with a copy of this scene",
+                  "properties": {
+                    "bank": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 30
+                    },
+                    "scene": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 8
+                    }
+                  },
+                  "required": [
+                    "bank",
+                    "scene"
+                  ],
+                  "additionalProperties": false
+                },
+                "devices": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "device": {
+                        "type": "string",
+                        "description": "device name, group name, or 'all'"
+                      },
+                      "color": {
+                        "type": "string",
+                        "description": "#RRGGBB for the whole device; white is moved to the white channel automatically"
+                      },
+                      "segment_colors": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "#RRGGBB per colour segment, in order (LED bars)"
+                      },
+                      "brightness": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 100,
+                        "description": "percent; on devices with has_dimmer it sets the dimmer channel, otherwise it scales the colour given in this call"
+                      },
+                      "off": {
+                        "type": "boolean",
+                        "description": "true: everything of this device off, before the other values are applied"
+                      },
+                      "values": {
+                        "type": "object",
+                        "description": "other channels by name (see get_overview) or channel number within the device: 0-255, 'on'/'off' for switches, option name for selections",
+                        "additionalProperties": {
+                          "type": [
+                            "integer",
+                            "string"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "device"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "channels": {
+                  "type": "object",
+                  "description": "raw DMX channels: key 1-192, value 0-255",
+                  "additionalProperties": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  }
+                }
+              },
+              "required": [
+                "bank",
+                "scene"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "scenes"
+        ]
+      },
+      "annotations": {
+        "title": "Szenen erstellen oder ändern",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "set_chase",
+      "title": "Chase festlegen",
+      "description": "Replaces the steps of a chase (scenes played in order, at most 240). An empty list clears it. Speed and fade time are faders at the console and cannot be stored. At the console a chase only runs on by itself with AUTO switched on.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chase": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          },
+          "steps": {
+            "type": "array",
+            "maxItems": 240,
+            "items": {
+              "type": "object",
+              "properties": {
+                "bank": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 30
+                },
+                "scene": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8
+                }
+              },
+              "required": [
+                "bank",
+                "scene"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "chase",
+          "steps"
+        ]
+      },
+      "annotations": {
+        "title": "Chase festlegen",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "save_device",
+      "title": "Gerät anlegen oder ändern",
+      "description": "Creates a device, or changes the one with this name. Use the channel layout from the device's manual; ask the user if it is unknown.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "new_name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 192,
+            "description": "DMX start address; default: next free"
+          },
+          "layout": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "one letter per channel: R G B W A(mber) U(V) D(immer) S(trobe) X(switch) L(selection) -(other), e.g. DRGBS or RGBWRGBW"
+          },
+          "group": {
+            "type": "string",
+            "description": "devices with the same group are shown together; empty removes it"
+          },
+          "channel_info": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32
+                },
+                "name": {
+                  "type": "string"
+                },
+                "on": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "off": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "channel"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
+      "annotations": {
+        "title": "Gerät anlegen oder ändern",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "delete_device",
+      "title": "Gerät löschen",
+      "description": "Removes a device from the app's list. Channel values in the scenes stay.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
+      "annotations": {
+        "title": "Gerät löschen",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "set_console_settings",
+      "title": "Pult-Einstellungen ändern",
+      "description": "MIDI channel, what the FADE TIME fader affects, and which channels the joystick moves. Takes effect at the console after sending.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "midi_channel": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "fade": {
+            "type": "string",
+            "enum": [
+              "all",
+              "pan_tilt"
+            ]
+          },
+          "joystick": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fixture": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 12,
+                  "description": "FIXTURE button; fixture f starts at DMX (f-1)*16+1"
+                },
+                "axis": {
+                  "type": "string",
+                  "enum": [
+                    "pan",
+                    "tilt"
+                  ]
+                },
+                "channel": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16,
+                  "description": "channel within the fixture, 0 = none"
+                },
+                "fine_channel": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16
+                },
+                "reverse": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "fixture",
+                "axis",
+                "channel"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Pult-Einstellungen ändern",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "undo",
+      "title": "Letzte KI-Änderung zurücknehmen",
+      "description": "Restores the state before the last change made through these tools. Fails if the user has edited something since; use force only if the user agrees to lose that.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "force": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Letzte KI-Änderung zurücknehmen",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "load_from_bridge",
+      "title": "Letztes Abbild laden",
+      "description": "Loads the console image that was last read or sent from the bridge and replaces the working copy (can be undone). Only when the user asks for it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Letztes Abbild laden",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "send_to_console",
+      "title": "An Pult senden",
+      "description": "Opens the send dialog in the app. The user must put the console into receive mode and confirm there; it overwrites the whole console memory. Call it only when the user wants to send.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "An Pult senden",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "play_live",
+      "title": "Live abspielen",
+      "description": "Triggers something at the connected console right now, from the console's own memory (not from unsent edits). Give exactly one argument. A scene refers to the current bank. Chases only run on with 'auto' switched on; auto, audio and blackout toggle. Works only if the user allowed it in the app.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bank": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "scene": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "chase": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          },
+          "command": {
+            "type": "string",
+            "enum": [
+              "audio",
+              "auto",
+              "blackout"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Live abspielen",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

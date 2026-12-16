@@ -230,6 +230,9 @@ public sealed class Device
     public static string Export(IEnumerable<Device> list)
         => JsonSerializer.Serialize(new FileFormat { Devices = list.ToList() }, new JsonSerializerOptions { WriteIndented = true });
 
+    /// <summary>Like Import, for lists the app exported itself: these may be empty.</summary>
+    public static List<Device> ImportOrEmpty(string json) => JsonSerializer.Deserialize<FileFormat>(json)?.Devices.Count == 0 ? new() : Import(json);
+
     /// <summary>Reads an exported device list (or a bare JSON array of devices).</summary>
     public static List<Device> Import(string json)
     {

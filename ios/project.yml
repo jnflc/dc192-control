@@ -5,14 +5,17 @@ options:
     iOS: "26.0"
 settings:
   base:
-    MARKETING_VERSION: "1.16.0"
+    MARKETING_VERSION: "1.17.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
 targets:
   DC192:
     type: application
     platform: iOS
-    sources: [DC192]
+    sources:
+      - DC192
+      - path: ../shared/mcp-tools.json
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.dc192.control
@@ -38,7 +41,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSBluetoothAlwaysUsageDescription: Die App verbindet sich per Bluetooth mit der DC-192-Bridge (ESP32) im Pult.
-        NSLocalNetworkUsageDescription: Die App verbindet sich im lokalen Netz mit der DC-192-Bridge (ESP32).
+        NSLocalNetworkUsageDescription: Die App verbindet sich im lokalen Netz mit der DC-192-Bridge (ESP32) und lässt auf Wunsch ein KI-Programm auf deinem Computer Szenen bearbeiten.
         NSBonjourServices: [_dc192._tcp, _http._tcp]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

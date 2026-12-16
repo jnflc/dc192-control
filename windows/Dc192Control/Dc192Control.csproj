@@ -18,6 +18,8 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Version>1.0.0</Version>
     <Product>DC-192 Control</Product>
+    <!-- own entry point in Program.cs (the MCP mode runs without a window) -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
@@ -29,6 +31,10 @@
   <ItemGroup>
     <Content Include="Assets\app.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\icon1024.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- tool descriptions for AI programs, shared with the iPad app -->
+    <EmbeddedResource Include="..\..\shared\mcp-tools.json" LogicalName="mcp-tools.json" />
   </ItemGroup>
   <!-- Bridge firmware shipped with the app for updates (built by PlatformIO; CI copies the build artifact here). -->
   <ItemGroup>

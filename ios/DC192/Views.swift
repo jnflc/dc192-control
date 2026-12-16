@@ -5,12 +5,15 @@ import UniformTypeIdentifiers
 struct DC192App: App {
     @StateObject private var state = AppState()
     @StateObject private var midi = MidiManager()
+    @StateObject private var access = McpAccess()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(state)
                 .environmentObject(midi)
+                .environmentObject(access)
+                .onAppear { access.attach(state, midi) }
         }
     }
 }
@@ -33,6 +36,7 @@ enum AppSection: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var access: McpAccess
     @Environment(\.scenePhase) private var scenePhase
     @SceneStorage("section") private var selection: AppSection = .scenes
 
@@ -53,8 +57,9 @@ struct ContentView: View {
         } message: { Text(state.message ?? "") }
         .background { ConsoleDialogs() }
         .task { await state.autoConnect() }
-        .onAppear { KeyboardDismisser.shared.install() }
+        .onAppear { KeyboardDismisser.shared.install(); access.setActive(scenePhase != .background) }
         .onChange(of: scenePhase) { _, phase in
+            access.setActive(phase != .background)
             // Coming back from the background: the Bluetooth link is usually gone.
             if phase == .active { if state.mode == .ble { state.startReconnect() } else { Task { await state.refreshStatus() } } }
         }
@@ -139,6 +144,11 @@ struct ConsoleSettingsView: View {
                 Text("Joystick")
             } footer: {
                 Text("Welche Kanäle der Joystick bewegt, je FIXTURE-Taste am Pult.")
+            }
+            Section {
+                NavigationLink { McpView() } label: { Label("KI-Zugriff", systemImage: "sparkles") }
+            } footer: {
+                Text("Lässt ein KI-Programm auf deinem Computer Szenen in dieser App erstellen.")
             }
         }
         .navigationTitle("Pult-Einstellungen")

@@ -27,6 +27,11 @@ public sealed class AppSettings
     public string BleName { get; set; } = "";
     public string MidiOut { get; set; } = "";
     public int MidiChannel { get; set; } = 1;
+    /// <summary>MCP server for an AI program on this PC (page "KI-Zugriff"); off until the user switches it on.</summary>
+    public bool McpEnabled { get; set; }
+    public bool McpLive { get; set; }
+    public int McpPort { get; set; } = McpServer.DefaultPort;
+    public string McpToken { get; set; } = "";
     /// <summary>Old (≤ v1.6) channel layout code per fixture slot; only read to migrate into Devices.</summary>
     public List<string> Profiles { get; set; } = new();
     /// <summary>Devices with name, DMX address and channel layout (null = not migrated yet).</summary>
@@ -93,6 +98,7 @@ public sealed partial class MainWindow : Window
         BuildControlPage();
         BuildChasesPage();
         BuildConsolePage();
+        BuildAiPage();
         HelpText.Text = HelpContent.Text;
         PortRefresh_Click(null, null);
         HostBox.Text = _settings.Host;
@@ -103,7 +109,7 @@ public sealed partial class MainWindow : Window
         _ = MidiRefreshAsync();
         _ = AutoConnectAsync();
         StartWatchdog();
-        Closed += (_, _) => { SaveWorkingCopy(); _bridge?.Dispose(); _midi.Dispose(); };
+        Closed += (_, _) => { SaveWorkingCopy(); _mcp?.Dispose(); _bridge?.Dispose(); _midi.Dispose(); };
     }
 
     // ===================== working copy =====================
@@ -1109,6 +1115,7 @@ public sealed partial class MainWindow : Window
         ChasesPage.Visibility = tag == "chases" ? Visibility.Visible : Visibility.Collapsed;
         if (tag == "chases") RefreshChases();
         SettingsPage.Visibility = tag == "console" ? Visibility.Visible : Visibility.Collapsed;
+        AiPage.Visibility = tag == "ai" ? Visibility.Visible : Visibility.Collapsed;
         ConnectionPage.Visibility = tag == "connection" ? Visibility.Visible : Visibility.Collapsed;
         HelpPage.Visibility = tag == "help" ? Visibility.Visible : Visibility.Collapsed;
     }
