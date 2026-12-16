@@ -119,6 +119,15 @@ jobs:
         with:
           name: DC192Control-win-x64
           path: dist/DC192Control-win-x64
+      - name: Screenshots of all pages
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: tools/windows_screens.ps1 -Exe dist/DC192Control-win-x64/DC192Control.exe -Out screens
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch'
+        with:
+          name: windows-screens
+          path: screens
 
   firmware:
     runs-on: ubuntu-latest

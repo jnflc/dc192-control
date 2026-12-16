@@ -11,18 +11,19 @@ Die vordere „USB PORT“-Buchse des Botex DC-192 ist kein USB, sondern eine RS
 SZENEN BEARBEITEN
 • Arbeitsablauf: „Vom Pult lesen“ → Szenen bearbeiten → „An Pult senden“.
 • 30 Bänke × 8 Szenen. Jede Szene enthält 192 Kanalwerte (DMX 1–192; am Pult 12 FIXTURE-Tasten × 16 Kanäle).
-• Ein Punkt hinter der Szenennummer („3·“) bedeutet: die Szene ist im Pult leer. Sobald du einen Regler bewegst, wird sie angelegt.
+• Unter jeder Szenennummer siehst du die Farben der Szene oder „leer“. Eine leere Szene wird angelegt, sobald du einen Regler bewegst.
+• Ist „An Pult senden“ orange, hast du Änderungen, die noch nicht am Pult sind.
 • Die App speichert den aktuellen Stand automatisch. Jedes gelesene Abbild wird zusätzlich unter Dokumente\DC-192 Sicherungen abgelegt.
-• „Speichern“ / „Öffnen“ arbeiten mit .bin-Dateien (genau 65 536 Byte, Rohformat des Pults).
+• „Sicherung“ → „Als Datei sichern“ und „Datei öffnen“ arbeiten mit .bin-Dateien (genau 65 536 Byte, Rohformat des Pults).
 
 GERÄTE
 • Das Pult kennt nur 192 Kanalwerte pro Szene. Welche Kanäle zu welchem Gerät gehören, legst du auf der Seite „Geräte“ fest: Name, Startadresse (wie am Gerät eingestellt), Anzahl Kanäle und was jeder Kanal bedeutet. Ein Typ wie „Dimmer + RGB + Strobe“ oder „Nebelmaschine“ füllt die Belegung vor. Ein neues Gerät übernimmt die Belegung des zuletzt gewählten Geräts.
 • Kanalarten: Farben (Rot, Grün, Blau, Weiß, Amber, UV), Helligkeit, Strobe, „Regler“ (0–255), „Schalter (an/aus)“ mit je einem DMX-Wert für An und Aus (z. B. Nebel: An = 255, Aus = 0) und „Auswahl (feste Werte)“ mit benannten Werten aus dem Handbuch (z. B. Programm: Aus = 0, Sound = 100, Auto = 200).
 • Jeder Kanal kann einen eigenen Namen bekommen (z. B. „Pan“, „Lüfter“). Benannte Regler, Schalter und Auswahlen stehen direkt auf der Gerätekarte.
 • Kombinierte Geräte, z. B. eine Nebelmaschine mit Licht: „Baustein anhängen“ fügt hinten Kanäle an (RGB, Dimmer, Strobe, Nebel, Schalter, Regler, Auswahl, Pan + Tilt). Das ×-Symbol entfernt einen Kanal; die folgenden rücken nach.
-• Mehrteilige Geräte, z. B. eine Multibar mit einem DMX-Anschluss, aber mehreren Scheinwerfern: „Mehrteiliges Gerät“ legt jedes Teil als eigenes Gerät an und die gemeinsamen Kanäle (Speed, Modus …) als Gerät „Steuerung“, alle in derselben Gruppe. In den Szenen stehen sie zusammen in einer Karte: oben die gemeinsamen Regler, darunter ein Farbknopf je Teil und „Farbe für alle Teile“. Über das Feld „Gruppe“ fasst du auch vorhandene Geräte zusammen.
+• Mehrteilige Geräte, z. B. eine Multibar mit einem DMX-Anschluss, aber mehreren Scheinwerfern: „Mehrteiliges Gerät hinzufügen“ legt jedes Teil als eigenes Gerät an und die gemeinsamen Kanäle (Speed, Modus …) als Gerät „Steuerung“, alle in derselben Gruppe. In den Szenen stehen sie zusammen in einer Karte: oben die gemeinsamen Regler, darunter ein Farbknopf je Teil und „Farbe für alle Teile“. Über das Feld „Gruppe“ fasst du auch vorhandene Geräte zusammen.
 • Überschneiden sich zwei Geräte, erscheint ein Warnzeichen. Die Übersicht „Belegung“ zeigt alle 192 Kanäle, eine Zeile pro FIXTURE-Taste am Pult.
-• „Exportieren“ speichert die Geräteliste als .json-Datei; die iPad-App liest sie mit „Importieren“ (und umgekehrt).
+• „Exportieren“ unter der Geräteliste speichert sie als .json-Datei; die iPad-App liest sie mit „Geräteliste importieren“ (und umgekehrt).
 • Die Geräte werden nur in der App gespeichert, nicht im Pult. Die Lampentypen älterer Versionen werden beim ersten Start automatisch zu Geräten.
 
 SZENEN: FARBE UND HELLIGKEIT
@@ -43,7 +44,7 @@ PULT LESEN (Pult → App)
 2. FIXTURE 2 + FIXTURE 3 + SCENE 1 gedrückt halten und einschalten → Display „rEAd“.
 3. In der App „Vom Pult lesen“ klicken.
 4. SCENE 7 + SCENE 8 einmal zusammen drücken und warten, bis „101“ erscheint (etwa 40 Sekunden).
-„Vom Pult lesen“ und „An Pult senden“ stehen oben auf jeder Seite. Unter „…“ lädst du das letzte Abbild aus der Bridge, ohne das Pult in den Lesemodus zu bringen.
+„Vom Pult lesen“ und „An Pult senden“ stehen oben auf jeder Seite. Unter „Sicherung“ lädst du das letzte Abbild aus der Bridge, ohne das Pult in den Lesemodus zu bringen.
 
 PULT SCHREIBEN (App → Pult)
 1. Schalter auf DMX, Pult aus.

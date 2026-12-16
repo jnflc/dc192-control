@@ -66,22 +66,7 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="Szenen" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
-                        <CommandBar Grid.Column="1" HorizontalAlignment="Right" DefaultLabelPosition="Right" Background="Transparent">
-                            <AppBarButton Icon="OpenFile" Label="Öffnen" Click="Open_Click" />
-                            <AppBarButton Icon="Save" Label="Speichern" Click="Save_Click" />
-                            <AppBarSeparator />
-                            <AppBarButton Label="Vom Pult lesen" Click="ReadConsole_Click">
-                                <AppBarButton.Icon><FontIcon Glyph="&#xE896;" /></AppBarButton.Icon>
-                            </AppBarButton>
-                            <AppBarButton Label="An Pult senden" Click="WriteConsole_Click">
-                                <AppBarButton.Icon><FontIcon Glyph="&#xE898;" /></AppBarButton.Icon>
-                            </AppBarButton>
-                            <CommandBar.SecondaryCommands>
-                                <AppBarButton Label="Letztes Abbild aus der Bridge laden" Click="LoadBridgeImage_Click">
-                                    <AppBarButton.Icon><FontIcon Glyph="&#xE81C;" /></AppBarButton.Icon>
-                                </AppBarButton>
-                            </CommandBar.SecondaryCommands>
-                        </CommandBar>
+                        <Grid x:Name="ScenesBarSlot" Grid.Column="1" />
                     </Grid>
 
                     <Grid x:Name="SceneHeader" Grid.Row="2" ColumnSpacing="16" RowSpacing="12">
@@ -148,40 +133,35 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="Geräte" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
-                        <CommandBar Grid.Column="1" HorizontalAlignment="Right" DefaultLabelPosition="Right" Background="Transparent">
-                            <AppBarButton Icon="Add" Label="Gerät hinzufügen" Click="DevAdd_Click" />
-                            <AppBarButton Label="Mehrteiliges Gerät" Click="DevAddGroup_Click"
-                                          ToolTipService.ToolTip="Z. B. eine Multibar: mehrere Teile als einzelne Geräte plus gemeinsame Kanäle wie Speed, zusammen in einer Gruppe">
-                                <AppBarButton.Icon><FontIcon Glyph="&#xE8A9;" /></AppBarButton.Icon>
-                            </AppBarButton>
-                            <AppBarButton x:Name="DevDeleteButton" Icon="Delete" Label="Löschen" Click="DevDelete_Click" />
-                            <AppBarSeparator />
-                            <AppBarButton Label="Vom Pult lesen" Click="ReadConsole_Click">
-                                <AppBarButton.Icon><FontIcon Glyph="&#xE896;" /></AppBarButton.Icon>
-                            </AppBarButton>
-                            <AppBarButton Label="An Pult senden" Click="WriteConsole_Click">
-                                <AppBarButton.Icon><FontIcon Glyph="&#xE898;" /></AppBarButton.Icon>
-                            </AppBarButton>
-                            <CommandBar.SecondaryCommands>
-                                <AppBarButton Icon="OpenFile" Label="Geräteliste importieren" Click="DevImport_Click" />
-                                <AppBarButton Icon="Save" Label="Geräteliste exportieren" Click="DevExport_Click" />
-                                <AppBarSeparator />
-                                <AppBarButton Label="Letztes Abbild aus der Bridge laden" Click="LoadBridgeImage_Click">
-                                    <AppBarButton.Icon><FontIcon Glyph="&#xE81C;" /></AppBarButton.Icon>
-                                </AppBarButton>
-                            </CommandBar.SecondaryCommands>
-                        </CommandBar>
+                        <Grid x:Name="DevicesBarSlot" Grid.Column="1" />
                     </Grid>
 
                     <Grid Grid.Row="1" RowSpacing="12">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="*" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <ListView x:Name="DeviceList" SelectionMode="Single" SelectionChanged="DeviceList_SelectionChanged"
                                   BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="8"
                                   Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-                        <Border x:Name="ChannelMapCard" Grid.Row="1" Padding="12" CornerRadius="8" BorderThickness="1"
+                        <Grid Grid.Row="1" ColumnSpacing="8" RowSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Button Content="Gerät hinzufügen" Grid.ColumnSpan="2" HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}" Click="DevAdd_Click" />
+                            <Button Content="Mehrteiliges Gerät hinzufügen" Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Stretch" Click="DevAddGroup_Click"
+                                    ToolTipService.ToolTip="Ein DMX-Anschluss, mehrere Scheinwerfer, z. B. eine Multibar" />
+                            <Button Content="Importieren" Grid.Row="2" HorizontalAlignment="Stretch" Click="DevImport_Click" ToolTipService.ToolTip="Geräteliste aus einer Datei laden, z. B. vom iPad" />
+                            <Button Content="Exportieren" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" Click="DevExport_Click" ToolTipService.ToolTip="Geräteliste als Datei speichern, z. B. für das iPad" />
+                        </Grid>
+                        <Border x:Name="ChannelMapCard" Grid.Row="2" Padding="12" CornerRadius="8" BorderThickness="1"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
                             <StackPanel Spacing="8">
                                 <TextBlock Text="Belegung DMX 1–192" Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -218,6 +198,7 @@
                                            Text="Wie im Handbuch des Geräts. Kombinierte Geräte (z. B. Nebelmaschine mit Licht) setzt du mit „Baustein anhängen“ zusammen. Wiederholen sich Farben (RGBW RGBW …), bekommt jedes Segment einen eigenen Farbwähler. Regler mit eigenem Namen, Schalter und Auswahl stehen direkt auf der Gerätekarte." />
                                 <StackPanel x:Name="DevRoles" Spacing="6" />
                                 <DropDownButton x:Name="DevAddBlock" Content="Baustein anhängen" />
+                                <Button x:Name="DevDeleteButton" Content="Gerät löschen" Margin="0,12,0,0" Click="DevDelete_Click" />
                             </StackPanel>
                         </Grid>
                     </ScrollViewer>

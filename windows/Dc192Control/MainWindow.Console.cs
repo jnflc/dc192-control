@@ -15,32 +15,71 @@ public sealed partial class MainWindow
     private readonly List<AxisRow> _axisRows = new();
     private bool _settingsUpdating;
 
-    /// <summary>Same commands on every page, so reading the console never needs a page change.</summary>
+    private readonly List<AppBarButton> _sendButtons = new();
+    private byte[]? _consoleImage;   // last image read from or sent to the console
+    private static string ConsoleCopy => System.IO.Path.Combine(AppSettings.Dir, "pultstand.bin");
+
+    /// <summary>Same commands on every page. Everything that concerns just one page is on that page.</summary>
     private CommandBar MakeConsoleBar()
     {
-        AppBarButton Make(string label, string glyph, RoutedEventHandler click)
-        {
-            var b = new AppBarButton { Label = label, Icon = new FontIcon { Glyph = glyph } };
-            b.Click += click;
-            return b;
-        }
         var bar = new CommandBar
         {
             DefaultLabelPosition = CommandBarDefaultLabelPosition.Right,
             Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            HorizontalAlignment = HorizontalAlignment.Right
+            HorizontalAlignment = HorizontalAlignment.Right,
+            OverflowButtonVisibility = CommandBarOverflowButtonVisibility.Auto
         };
-        bar.PrimaryCommands.Add(Make("Vom Pult lesen", "", ReadConsole_Click));
-        bar.PrimaryCommands.Add(Make("An Pult senden", "", WriteConsole_Click));
-        bar.SecondaryCommands.Add(Make("Letztes Abbild aus der Bridge laden", "", LoadBridgeImage_Click));
-        bar.SecondaryCommands.Add(Make("Datei öffnen", "", Open_Click));
-        bar.SecondaryCommands.Add(Make("Datei speichern", "", Save_Click));
+        AppBarButton Make(string label, string glyph, RoutedEventHandler? click)
+        {
+            var b = new AppBarButton { Label = label, Icon = new FontIcon { Glyph = glyph } };
+            if (click != null) b.Click += click;
+            bar.PrimaryCommands.Add(b);
+            return b;
+        }
+        var file = new MenuFlyout();
+        void Item(string text, RoutedEventHandler click)
+        {
+            var it = new MenuFlyoutItem { Text = text };
+            it.Click += click;
+            file.Items.Add(it);
+        }
+        Item("Als Datei sichern …", Save_Click);
+        Item("Datei öffnen …", Open_Click);
+        file.Items.Add(new MenuFlyoutSeparator());
+        Item("Letztes Abbild aus der Bridge laden …", LoadBridgeImage_Click);
+
+        Make("Vom Pult lesen", "\uE896", ReadConsole_Click);
+        _sendButtons.Add(Make("An Pult senden", "\uE898", WriteConsole_Click));
+        Make("Sicherung", "\uE74E", null).Flyout = file;
         return bar;
+    }
+
+    private bool? InSync => _consoleImage == null ? null : _consoleImage.AsSpan().SequenceEqual(_img.Data);
+
+    private void MarkSynced(byte[] data)
+    {
+        _consoleImage = (byte[])data.Clone();
+        try { System.IO.File.WriteAllBytes(ConsoleCopy, data); } catch { }
+        UpdateSyncState();
+    }
+
+    /// <summary>Shows on every page whether the console still lacks changes made here.</summary>
+    private void UpdateSyncState()
+    {
+        bool changed = InSync == false;
+        foreach (var b in _sendButtons)
+        {
+            if (changed) b.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+            else b.ClearValue(Control.ForegroundProperty);
+            ToolTipService.SetToolTip(b, changed ? "Du hast Änderungen, die noch nicht am Pult sind." : "Ersetzt den ganzen Speicher des Pults mit dem Stand dieser App.");
+        }
+        TitleState.Text = $"· {Dc192Image.SceneName(SceneIdx)} · {_img.RecordedSceneCount} Szenen belegt · {(_bridge?.Description ?? "keine Bridge")}" +
+                          (changed ? " · Änderungen noch nicht am Pult" : "");
     }
 
     private void BuildConsolePage()
     {
-        foreach (var slot in new[] { ControlBarSlot, ChasesBarSlot, SettingsBarSlot, ConnectionBarSlot, HelpBarSlot })
+        foreach (var slot in new[] { ScenesBarSlot, DevicesBarSlot, ControlBarSlot, ChasesBarSlot, SettingsBarSlot, ConnectionBarSlot, HelpBarSlot })
             slot.Children.Add(MakeConsoleBar());
 
         for (int c = 1; c <= 16; c++) ConsoleMidiBox.Items.Add($"Kanal {c}");

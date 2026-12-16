@@ -85,7 +85,8 @@ public sealed partial class MainWindow : Window
         try { TitleIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "icon1024.png"))); } catch { }
 
         _img = LoadWorkingCopy();
-        _img.Changed += (_, _) => _autosave!.Start();
+        try { if (File.Exists(ConsoleCopy)) _consoleImage = File.ReadAllBytes(ConsoleCopy); } catch { }
+        _img.Changed += (_, _) => { _autosave!.Start(); UpdateSyncState(); };
         _autosave = DispatcherQueue.CreateTimer();
         _autosave.Interval = TimeSpan.FromSeconds(1);
         _autosave.IsRepeating = false;
@@ -127,7 +128,7 @@ public sealed partial class MainWindow : Window
     private void ReplaceImage(Dc192Image img)
     {
         _img = img;
-        _img.Changed += (_, _) => _autosave.Start();
+        _img.Changed += (_, _) => { _autosave.Start(); UpdateSyncState(); };
         SaveWorkingCopy();
         LoadScene();
         RefreshChases();
@@ -198,10 +199,10 @@ public sealed partial class MainWindow : Window
         {
             bool rec = _img.IsRecorded(Dc192Image.SceneIndex(_bank, s));
             _sceneButtons[s].IsChecked = s == _scene;
-            _sceneButtons[s].Content = rec ? $"{s + 1}" : $"{s + 1}·";
+            UpdateScenePreview(s, rec);
             ToolTipService.SetToolTip(_sceneButtons[s], rec ? "Szene belegt" : "Szene leer (wird beim Bearbeiten angelegt)");
         }
-        TitleState.Text = $"· {Dc192Image.SceneName(SceneIdx)} · {_img.RecordedSceneCount} Szenen belegt · {(_bridge?.Description ?? "keine Bridge")}";
+        UpdateSyncState();
     }
 
     private void BankBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -225,8 +226,9 @@ public sealed partial class MainWindow : Window
         LoadScene();
     }
 
-    private void Zero_Click(object sender, RoutedEventArgs e)
+    private async void Zero_Click(object sender, RoutedEventArgs e)
     {
+        if (!await ConfirmAsync("Alle Kanäle auf 0", $"{Dc192Image.SceneName(SceneIdx)} wird dunkel. Alle 192 Kanäle dieser Szene stehen danach auf 0.", "Alle auf 0")) return;
         _img.ClearScene(SceneIdx);
         LoadScene();
     }
@@ -340,6 +342,10 @@ public sealed partial class MainWindow : Window
     private async void ReadConsole_Click(object sender, RoutedEventArgs e)
     {
         if (!await EnsureBridgeAsync()) return;
+        if ((InSync == false || InSync == null && _img.RecordedSceneCount > 0) &&
+            !await ConfirmAsync("Stand in der App ersetzen?",
+                "In dieser App sind Szenen, die vielleicht noch nicht am Pult sind. Das Lesen ersetzt sie. Wenn du sie behalten willst, sichere sie vorher über „Sicherung“ → „Als Datei sichern“.",
+                "Trotzdem lesen", careful: true)) return;
         var b = _bridge!;
         try { await b.ResetReceiveAsync(); }
         catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error, "Bridge"); return; }
@@ -357,6 +363,7 @@ public sealed partial class MainWindow : Window
             await File.WriteAllBytesAsync(path, data);
             var img = new Dc192Image(data);
             ReplaceImage(img);
+            MarkSynced(img.Data);
             AdoptMidiChannel(img.MidiChannel);
             ShowInfo($"Gelesen: {img.RecordedSceneCount} Szenen belegt, MIDI-Kanal {img.MidiChannel}. Sicherung: {path}. Das Pult jetzt aus- und wieder einschalten.",
                 InfoBarSeverity.Success, "Pult gelesen");
@@ -380,7 +387,7 @@ public sealed partial class MainWindow : Window
         bool ok = await RunWithProgressAsync("An Pult senden",
             "Das Pult zeigt „reCe“, solange Daten ankommen. Die Übertragung dauert etwa eine Minute.",
             (p, ct) => Transfer.SendToConsoleAsync(b, data, p, ct));
-        if (ok) AdoptMidiChannel(channel);
+        if (ok) { AdoptMidiChannel(channel); MarkSynced(data); }
         if (ok) ShowInfo("Fertig. Das Pult sollte „101“ zeigen. Danach aus- und wieder einschalten.", InfoBarSeverity.Success, "Gesendet");
     }
 

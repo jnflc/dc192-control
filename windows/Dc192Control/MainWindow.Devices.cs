@@ -58,7 +58,7 @@ public sealed partial class MainWindow
         BankBox.SelectedIndex = 0;
         for (int s = 0; s < Dc192Image.ScenesPerBank; s++)
         {
-            var tb = new ToggleButton { Content = $"{s + 1}", Width = 52, Height = 40, Tag = s };
+            var tb = new ToggleButton { Width = 60, Height = 52, Padding = new Thickness(6, 4, 6, 6), Tag = s };
             tb.Click += (o, _) => { _scene = (int)((ToggleButton)o).Tag; LoadScene(); };
             _sceneButtons[s] = tb;
             SceneButtons.Children.Add(tb);
@@ -540,7 +540,7 @@ public sealed partial class MainWindow
         if (_chUpdaters.TryGetValue(ch, out var ups)) foreach (var a in ups) a(v);
         _updating = false;
         UpdateSwatches();
-        if (!wasRecorded) UpdateSceneButtons();
+        if (!wasRecorded) UpdateSceneButtons(); else UpdateScenePreview(_scene, true);
     }
 
     private void LoadScene()
@@ -568,6 +568,37 @@ public sealed partial class MainWindow
             if (swatch != null) swatch.Background = Brush(FixtureProfile.GetColor(scene, d.Base, roles));
             foreach (var (sw, seg) in segs) sw.Background = Brush(FixtureProfile.GetColor(scene, d.Base, roles, seg));
         }
+    }
+
+    /// <summary>Number and colours of a scene on its button, so that it can be found without opening it.</summary>
+    private void UpdateScenePreview(int s, bool recorded)
+    {
+        var body = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
+        body.Children.Add(new TextBlock { Text = $"{s + 1}", HorizontalAlignment = HorizontalAlignment.Center });
+        if (!recorded) body.Children.Add(new TextBlock { Text = "leer", FontSize = 10, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center });
+        else
+        {
+            var scene = _img.GetScene(Dc192Image.SceneIndex(_bank, s));
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+            foreach (var d in _devices.Where(d => FixtureProfile.HasColor(d.Roles)).OrderBy(d => d.Address))
+            {
+                double dim = FixtureProfile.GetDimmer(scene, d.Base, d.Roles);
+                foreach (var seg in FixtureProfile.Segments(d.Roles))
+                {
+                    if (row.Children.Count == 4) break;
+                    var (r, g, b) = FixtureProfile.GetColor(scene, d.Base, d.Roles, seg);
+                    row.Children.Add(new Border
+                    {
+                        Width = 10, Height = 10, CornerRadius = new CornerRadius(2), BorderThickness = new Thickness(1),
+                        BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(120, 128, 128, 128)),
+                        Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, (byte)(r * dim), (byte)(g * dim), (byte)(b * dim)))
+                    });
+                }
+            }
+            body.Children.Add(row);
+        }
+        _sceneButtons[s].Content = body;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_sceneButtons[s], $"Szene {s + 1}" + (recorded ? "" : ", leer"));
     }
 
     private Windows.UI.Color DeviceColor(Device d, int[] seg)
@@ -1062,7 +1093,7 @@ public sealed partial class MainWindow
         var f = await p.PickSaveFileAsync();
         if (f == null) return;
         await File.WriteAllTextAsync(f.Path, Device.Export(_devices));
-        ShowInfo($"{_devices.Count} Geräte exportiert: {f.Path}. Auf dem iPad unter „Geräte“ → „Importieren“ öffnen.", InfoBarSeverity.Success);
+        ShowInfo($"{_devices.Count} Geräte exportiert: {f.Path}. Auf dem iPad unter „Geräte“ → „Geräteliste importieren“ öffnen.", InfoBarSeverity.Success);
     }
 
     private async void DevImport_Click(object sender, RoutedEventArgs e)
