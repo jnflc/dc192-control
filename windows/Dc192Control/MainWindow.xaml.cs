@@ -65,7 +65,9 @@ public sealed partial class MainWindow : Window
     private List<MidiPortInfo> _midiOuts = new(), _midiIns = new();
 
     private static string WorkingCopy => Path.Combine(AppSettings.Dir, "arbeitskopie.bin");
-    private static string BackupDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DC-192 Sicherungen");
+    private static string BackupDir => Environment.GetEnvironmentVariable("DC192_DATA_DIR") is { Length: > 0 }
+        ? Path.Combine(AppSettings.Dir, "Sicherungen")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DC-192 Sicherungen");
 
     public MainWindow()
     {
@@ -90,6 +92,7 @@ public sealed partial class MainWindow : Window
         BuildDevicesPage();
         BuildControlPage();
         BuildChasesPage();
+        BuildConsolePage();
         HelpText.Text = HelpContent.Text;
         PortRefresh_Click(null, null);
         HostBox.Text = _settings.Host;
@@ -122,6 +125,7 @@ public sealed partial class MainWindow : Window
         SaveWorkingCopy();
         LoadScene();
         RefreshChases();
+        LoadConsoleSettings();
     }
 
     private static SolidColorBrush RoleBrush(ChannelRole r) => new(r switch
@@ -336,7 +340,7 @@ public sealed partial class MainWindow : Window
         bool ok = await RunWithProgressAsync("Pult-Speicher lesen",
             "1. Schalter MIDI/DMX auf DMX, Pult ausschalten.\n" +
             "2. FIXTURE 2 + FIXTURE 3 + SCENE 1 gedrückt halten und das Pult einschalten – im Display steht „rEAd“.\n" +
-            "3. SCENE 7 + SCENE 8 gedrückt halten, bis „101“ erscheint (die Übertragung läuft nur, solange die Tasten gehalten werden).",
+            "3. SCENE 7 + SCENE 8 einmal zusammen drücken und warten, bis „101“ erscheint (etwa 40 Sekunden).",
             async (p, ct) => data = await Transfer.ReceiveFromConsoleAsync(b, p, ct));
         if (!ok || data == null) return;
         try
@@ -346,7 +350,8 @@ public sealed partial class MainWindow : Window
             await File.WriteAllBytesAsync(path, data);
             var img = new Dc192Image(data);
             ReplaceImage(img);
-            ShowInfo($"Gelesen: {img.RecordedSceneCount} Szenen belegt. Sicherung: {path}. Das Pult jetzt aus- und wieder einschalten.",
+            AdoptMidiChannel(img.MidiChannel);
+            ShowInfo($"Gelesen: {img.RecordedSceneCount} Szenen belegt, MIDI-Kanal {img.MidiChannel}. Sicherung: {path}. Das Pult jetzt aus- und wieder einschalten.",
                 InfoBarSeverity.Success, "Pult gelesen");
         }
         catch (Exception ex) { ShowInfo(ex.Message, InfoBarSeverity.Error); }
@@ -357,15 +362,18 @@ public sealed partial class MainWindow : Window
         if (!_img.LooksValid) { ShowInfo("Das Abbild sieht nicht wie ein DC-192-Speicher aus (Kopf fehlt).", InfoBarSeverity.Error); return; }
         if (!await EnsureBridgeAsync()) return;
         if (!await ConfirmAsync("An Pult senden",
-                "Das überschreibt den GESAMTEN Speicher des Pults (alle Szenen, Chases und Einstellungen) mit dem Stand in dieser App.\n\n" +
+                "Das überschreibt den GESAMTEN Speicher des Pults (alle Szenen, Chases und Einstellungen) mit dem Stand in dieser App.\n" +
+                $"Das Pult hört danach auf MIDI-Kanal {_img.MidiChannel}.\n\n" +
                 "Vorbereitung am Pult:\n1. Schalter auf DMX, Pult ausschalten.\n" +
                 "2. FIXTURE 2 + FIXTURE 3 + SCENE 2 gedrückt halten und einschalten – „rEAd“ blinkt.\n\nDann hier auf „Senden“ klicken.",
                 "Senden")) return;
         var b = _bridge!;
         var data = (byte[])_img.Data.Clone();
+        int channel = _img.MidiChannel;
         bool ok = await RunWithProgressAsync("An Pult senden",
             "Das Pult zeigt „reCe“, solange Daten ankommen. Die Übertragung dauert etwa eine Minute.",
             (p, ct) => Transfer.SendToConsoleAsync(b, data, p, ct));
+        if (ok) AdoptMidiChannel(channel);
         if (ok) ShowInfo("Fertig. Das Pult sollte „101“ zeigen. Danach aus- und wieder einschalten.", InfoBarSeverity.Success, "Gesendet");
     }
 
@@ -1100,6 +1108,7 @@ public sealed partial class MainWindow : Window
         if (tag == "scenes" && _cardsDirty) RebuildDeviceCards();
         ChasesPage.Visibility = tag == "chases" ? Visibility.Visible : Visibility.Collapsed;
         if (tag == "chases") RefreshChases();
+        SettingsPage.Visibility = tag == "console" ? Visibility.Visible : Visibility.Collapsed;
         ConnectionPage.Visibility = tag == "connection" ? Visibility.Visible : Visibility.Collapsed;
         HelpPage.Visibility = tag == "help" ? Visibility.Visible : Visibility.Collapsed;
     }

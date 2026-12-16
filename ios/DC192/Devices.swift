@@ -342,8 +342,9 @@ struct DevicesView: View {
                     Button("Importieren", systemImage: "square.and.arrow.down") { importing = true }
                     Button("Exportieren", systemImage: "square.and.arrow.up") { exporting = true }
                         .disabled(state.devices.isEmpty)
-                } label: { Label("Teilen", systemImage: "arrow.up.arrow.down") }
+                } label: { Label("Teilen", systemImage: "square.and.arrow.up.on.square") }
             }
+            ToolbarItem(placement: .primaryAction) { ConsoleMenu(state: state) }
             if !state.devices.isEmpty {
                 ToolbarItem(placement: .secondaryAction) { EditButton() }
             }

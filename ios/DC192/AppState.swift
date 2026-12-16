@@ -89,6 +89,12 @@ final class AppState: ObservableObject {
         return (0..<Dc192Image.channels).filter { !used.contains($0) }
     }
 
+    // console menu (shown on every page, dialogs live in ContentView)
+    @Published var importingFile = false
+    @Published var exportingFile = false
+    @Published var confirmSend = false
+    @Published var confirmLoadBridge = false
+
     // transfer sheet
     @Published var transferTitle = ""
     @Published var transferText = ""
@@ -267,6 +273,17 @@ final class AppState: ObservableObject {
         message = "Die Firmware ist übertragen, aber die Bridge meldet sich noch nicht. Die App verbindet sich automatisch, sobald sie wieder da ist."
     }
 
+    func importFile(_ result: Result<URL, Error>) {
+        guard case let .success(url) = result else { return }
+        let ok = url.startAccessingSecurityScopedResource()
+        defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        if let d = try? Data(contentsOf: url), load(bytes: [UInt8](d)) {
+            message = "\(url.lastPathComponent) geladen (\(image.recordedSceneCount) Szenen belegt)."
+        } else {
+            message = "Die Datei ist kein DC-192-Abbild (genau 65 536 Byte erwartet)."
+        }
+    }
+
     func load(bytes: [UInt8]) -> Bool {
         guard let img = Dc192Image(bytes: bytes) else { return false }
         image = img
@@ -275,9 +292,32 @@ final class AppState: ObservableObject {
 
     // MARK: transfers
 
+    /// The live page must use the channel the console listens on.
+    private func adoptMidiChannel() {
+        UserDefaults.standard.set(image.midiChannel, forKey: "midiChannel")
+    }
+
+    /// Loads the image the bridge kept from the last read or send (firmware 3.6+ keeps it without power).
+    func loadFromBridge() {
+        transferTitle = "Letztes Abbild laden"
+        transferText = "Das Pult muss dafür nicht im Lesemodus sein."
+        runTransfer { state, progress in
+            let b = state.bridge
+            guard try await b.status().image_valid else {
+                throw BridgeError.http("In der Bridge liegt noch kein Abbild. Lies zuerst das Pult.")
+            }
+            progress("Übertrage Abbild …", 0.5)
+            let bytes = try await b.getImage()
+            try Task.checkCancellation()
+            guard state.load(bytes: bytes) else { throw BridgeError.http("Das Abbild ist unvollständig.") }
+            state.adoptMidiChannel()
+            state.message = "Abbild aus der Bridge geladen: \(state.image.recordedSceneCount) Szenen belegt, MIDI-Kanal \(state.image.midiChannel)."
+        }
+    }
+
     func readFromConsole() {
         transferTitle = "Pult-Speicher lesen"
-        transferText = "1. Schalter MIDI/DMX auf DMX, Pult ausschalten.\n2. FIXTURE 2 + FIXTURE 3 + SCENE 1 gedrückt halten und einschalten – im Display steht „rEAd“.\n3. SCENE 7 + SCENE 8 gedrückt halten, bis „101“ erscheint."
+        transferText = "1. Schalter MIDI/DMX auf DMX, Pult ausschalten.\n2. FIXTURE 2 + FIXTURE 3 + SCENE 1 gedrückt halten und einschalten – im Display steht „rEAd“.\n3. SCENE 7 + SCENE 8 einmal zusammen drücken und warten, bis „101“ erscheint (etwa 40 Sekunden)."
         runTransfer { state, progress in
             let b = state.bridge
             try await b.resetReceive()
@@ -286,7 +326,8 @@ final class AppState: ObservableObject {
                 let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
                 try? Data(bytes).write(to: AppState.documents.appendingPathComponent("sicherung_\(stamp).bin"))
                 _ = state.load(bytes: bytes)
-                state.message = "Pult gelesen: \(state.image.recordedSceneCount) Szenen belegt. Sicherung in „Dateien“ abgelegt. Pult jetzt aus- und wieder einschalten."
+                state.adoptMidiChannel()
+                state.message = "Pult gelesen: \(state.image.recordedSceneCount) Szenen belegt, MIDI-Kanal \(state.image.midiChannel). Sicherung in „Dateien“ abgelegt. Pult jetzt aus- und wieder einschalten."
             }
         }
     }
@@ -295,9 +336,13 @@ final class AppState: ObservableObject {
         transferTitle = "An Pult senden"
         transferText = "Das Pult zeigt „reCe“, solange Daten ankommen, und am Ende „101“. Danach aus- und wieder einschalten."
         let bytes = image.data
+        let channel = image.midiChannel
         runTransfer { state, progress in
             try await state.bridge.sendToConsole(bytes, progress: progress)
-            await MainActor.run { state.message = "Gesendet. Das Pult sollte „101“ zeigen." }
+            await MainActor.run {
+                UserDefaults.standard.set(channel, forKey: "midiChannel")
+                state.message = "Gesendet. Das Pult sollte „101“ zeigen."
+            }
         }
     }
 

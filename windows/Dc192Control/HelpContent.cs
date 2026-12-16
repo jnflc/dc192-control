@@ -42,7 +42,8 @@ PULT LESEN (Pult → App)
 1. Schalter MIDI/DMX auf DMX, Pult aus.
 2. FIXTURE 2 + FIXTURE 3 + SCENE 1 gedrückt halten und einschalten → Display „rEAd“.
 3. In der App „Vom Pult lesen“ klicken.
-4. SCENE 7 + SCENE 8 gedrückt halten, bis „101“ erscheint. Die Daten fließen nur, solange beide Tasten gehalten werden.
+4. SCENE 7 + SCENE 8 einmal zusammen drücken und warten, bis „101“ erscheint (etwa 40 Sekunden).
+„Vom Pult lesen“ und „An Pult senden“ stehen oben auf jeder Seite. Unter „…“ lädst du das letzte Abbild aus der Bridge, ohne das Pult in den Lesemodus zu bringen.
 
 PULT SCHREIBEN (App → Pult)
 1. Schalter auf DMX, Pult aus.
@@ -51,7 +52,12 @@ PULT SCHREIBEN (App → Pult)
 4. Pult aus- und wieder einschalten.
 Achtung: Schreiben ersetzt den gesamten Pult-Speicher. Vorher lesen = Sicherung.
 
+PULT-EINSTELLUNGEN
+• MIDI-Kanal, Wirkung von FADE TIME (alle Kanäle oder nur Pan/Tilt) und die Joystick-Zuordnung je FIXTURE-Taste. Sie gelten am Pult erst nach „An Pult senden“.
+• Nach dem Lesen und Senden übernimmt die Live-Seite den MIDI-Kanal des Pults.
+
 LIVE-STEUERUNG
+• Chases laufen nur mit „Auto“ von selbst weiter. Das Tempo bestimmt der SPEED-Regler am Pult; steht er auf langsam (bis 10 Minuten je Step), scheint der Chase zu stehen.
 Im DMX-Betrieb hört das Pult auf seiner DIN-Buchse MIDI IN (Kanal einstellbar, Standard 1):
 Noten 0–11 = Chase 1–12, 12–19 = Szene 1–8, 20–49 = Bank 1–30, 50 = Audio, 51 = Auto, 52 = Blackout.
 Die hintere USB-Buchse („USB MIDI“) sendet nur im MIDI-Betrieb (Schalter auf MIDI) – dann meldet das Pult seine Tastendrücke an den Computer, nimmt aber keine Befehle an.

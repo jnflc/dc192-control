@@ -34,6 +34,9 @@
                 <NavigationViewItem Content="Live-Steuerung" Tag="control">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D6;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="Pult-Einstellungen" Tag="console">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Content="Bridge" Tag="connection">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE703;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
@@ -70,6 +73,11 @@
                             <AppBarButton Label="An Pult senden" Click="WriteConsole_Click">
                                 <AppBarButton.Icon><FontIcon Glyph="&#xE898;" /></AppBarButton.Icon>
                             </AppBarButton>
+                            <CommandBar.SecondaryCommands>
+                                <AppBarButton Label="Letztes Abbild aus der Bridge laden" Click="LoadBridgeImage_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE81C;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                            </CommandBar.SecondaryCommands>
                         </CommandBar>
                     </Grid>
 
@@ -145,8 +153,20 @@
                             </AppBarButton>
                             <AppBarButton x:Name="DevDeleteButton" Icon="Delete" Label="Löschen" Click="DevDelete_Click" />
                             <AppBarSeparator />
-                            <AppBarButton Icon="OpenFile" Label="Importieren" Click="DevImport_Click" />
-                            <AppBarButton Icon="Save" Label="Exportieren" Click="DevExport_Click" />
+                            <AppBarButton Label="Vom Pult lesen" Click="ReadConsole_Click">
+                                <AppBarButton.Icon><FontIcon Glyph="&#xE896;" /></AppBarButton.Icon>
+                            </AppBarButton>
+                            <AppBarButton Label="An Pult senden" Click="WriteConsole_Click">
+                                <AppBarButton.Icon><FontIcon Glyph="&#xE898;" /></AppBarButton.Icon>
+                            </AppBarButton>
+                            <CommandBar.SecondaryCommands>
+                                <AppBarButton Icon="OpenFile" Label="Geräteliste importieren" Click="DevImport_Click" />
+                                <AppBarButton Icon="Save" Label="Geräteliste exportieren" Click="DevExport_Click" />
+                                <AppBarSeparator />
+                                <AppBarButton Label="Letztes Abbild aus der Bridge laden" Click="LoadBridgeImage_Click">
+                                    <AppBarButton.Icon><FontIcon Glyph="&#xE81C;" /></AppBarButton.Icon>
+                                </AppBarButton>
+                            </CommandBar.SecondaryCommands>
                         </CommandBar>
                     </Grid>
 
@@ -203,7 +223,14 @@
                 <!-- ================= LIVE CONTROL ================= -->
                 <ScrollViewer x:Name="ControlPage" Visibility="Collapsed">
                     <StackPanel Padding="24,12,24,24" Spacing="16">
-                        <TextBlock Text="Live-Steuerung (MIDI)" Style="{StaticResource TitleTextBlockStyle}" />
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Live-Steuerung (MIDI)" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
+                            <Grid x:Name="ControlBarSlot" Grid.Column="1" />
+                        </Grid>
                         <TextBlock TextWrapping="Wrap" Opacity="0.8"
                                    Text="Das Pult nimmt MIDI-Befehle am DIN-Eingang MIDI IN an, wenn der Schalter auf DMX steht. Wähle als Ausgang ein MIDI-Interface, das mit MIDI IN des Pults verbunden ist, oder die Bridge (DIN-Buchse am ESP32, GPIO0 beim C3, GPIO17 beim S3)." />
                         <StackPanel Orientation="Horizontal" Spacing="12">
@@ -224,6 +251,8 @@
                             <Button Content="Auto" Width="110" ClickMode="Press" Click="Special_Click" Tag="51" />
                             <Button Content="Blackout" Width="110" ClickMode="Press" Click="Special_Click" Tag="52" Style="{StaticResource AccentButtonStyle}" />
                         </StackPanel>
+                        <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
+                                   Text="Ein Chase läuft nur mit „Auto“ von selbst weiter. Das Tempo bestimmt der SPEED-Regler am Pult (bis 10 Minuten je Step)." />
 
                         <TextBlock Text="MIDI-Monitor" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0" />
                         <TextBlock TextWrapping="Wrap" Opacity="0.8"
@@ -244,7 +273,14 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.ColumnSpan="2" Spacing="4">
-                        <TextBlock Text="Chases" Style="{StaticResource TitleTextBlockStyle}" />
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Chases" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
+                            <Grid x:Name="ChasesBarSlot" Grid.Column="1" />
+                        </Grid>
                         <TextBlock Opacity="0.75" TextWrapping="Wrap"
                                    Text="Ein Chase ist eine Liste von Verweisen auf Szenen (höchstens 240 Steps). Ändert sich eine Szene, ändert sich jeder Step, der auf sie zeigt. Tempo und Überblendung stellt man am Pult mit SPEED und FADE TIME ein, sie werden nicht gespeichert." />
                     </StackPanel>
@@ -279,10 +315,46 @@
                     </Grid>
                 </Grid>
 
+                <!-- ================= CONSOLE SETTINGS ================= -->
+                <ScrollViewer x:Name="SettingsPage" Visibility="Collapsed">
+                    <StackPanel Padding="24,12,24,24" Spacing="16">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Pult-Einstellungen" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
+                            <Grid x:Name="SettingsBarSlot" Grid.Column="1" />
+                        </Grid>
+                        <TextBlock TextWrapping="Wrap" Opacity="0.8" MaxWidth="760" HorizontalAlignment="Left"
+                                   Text="Diese Einstellungen gehören zum Pult-Speicher. Lies zuerst das Pult, ändere sie hier und sende dann den ganzen Stand mit „An Pult senden“ zurück. Erst danach gelten sie am Pult." />
+                        <StackPanel Orientation="Horizontal" Spacing="16">
+                            <ComboBox x:Name="ConsoleMidiBox" Header="MIDI-Kanal des Pults" Width="200" SelectionChanged="ConsoleMidiBox_SelectionChanged" />
+                            <ComboBox x:Name="ConsoleFadeBox" Header="FADE TIME wirkt auf" Width="280" SelectionChanged="ConsoleFadeBox_SelectionChanged">
+                                <x:String>alle Kanäle (ALL)</x:String>
+                                <x:String>nur Pan und Tilt (ONLY)</x:String>
+                            </ComboBox>
+                        </StackPanel>
+                        <TextBlock Text="Joystick" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <TextBlock TextWrapping="Wrap" Opacity="0.8" MaxWidth="760" HorizontalAlignment="Left"
+                                   Text="Welche Kanäle der Joystick bewegt. Gezählt wird ab der FIXTURE-Taste: Kanal 1 bei FIXTURE 2 ist DMX 17. „Fein“ brauchen nur Geräte mit 16-Bit-Bewegung." />
+                        <InfoBar x:Name="JoystickBoth" Severity="Warning" IsClosable="False" IsOpen="False" MaxWidth="760" HorizontalAlignment="Left" />
+                        <Grid x:Name="JoystickGrid" ColumnSpacing="12" RowSpacing="6" />
+                        <Button Content="Alle Joystick-Zuordnungen löschen" Click="JoystickClear_Click" />
+                    </StackPanel>
+                </ScrollViewer>
+
                 <!-- ================= CONNECTION ================= -->
                 <ScrollViewer x:Name="ConnectionPage" Visibility="Collapsed">
                     <StackPanel Padding="24,12,24,24" Spacing="16" MaxWidth="760" HorizontalAlignment="Left">
-                        <TextBlock Text="Bridge" Style="{StaticResource TitleTextBlockStyle}" />
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Bridge" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
+                            <Grid x:Name="ConnectionBarSlot" Grid.Column="1" />
+                        </Grid>
                         <TextBlock TextWrapping="Wrap" Opacity="0.8"
                                    Text="Die Bridge (ESP32-C3 oder ESP32-S3) steckt in der vorderen „USB PORT“-Buchse des Pults (die in Wahrheit eine RS-485-Schnittstelle ist). Die App spricht mit ihr per Bluetooth, per WLAN oder – nur beim ESP32-S3 – per USB-Kabel am UART-Anschluss." />
                         <RadioButtons x:Name="ConnMode" Header="Verbindungsart" SelectedIndex="0" SelectionChanged="ConnMode_SelectionChanged">
@@ -363,7 +435,14 @@
                 <!-- ================= HELP ================= -->
                 <ScrollViewer x:Name="HelpPage" Visibility="Collapsed">
                     <StackPanel Padding="24,12,24,24" Spacing="12" MaxWidth="820" HorizontalAlignment="Left">
-                        <TextBlock Text="Hilfe" Style="{StaticResource TitleTextBlockStyle}" />
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Hilfe" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
+                            <Grid x:Name="HelpBarSlot" Grid.Column="1" />
+                        </Grid>
                         <TextBlock x:Name="HelpText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                     </StackPanel>
                 </ScrollViewer>

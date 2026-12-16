@@ -57,8 +57,8 @@ Bei sehr langen Ordnerpfaden scheitert der WinUI-XAML-Compiler ohne Meldung. Dan
 **Pult lesen:**
 1. Schalter auf DMX.
 2. FIXTURE 2 + FIXTURE 3 + SCENE 1 halten und einschalten → „rEAd“.
-3. In der App „Vom Pult lesen“.
-4. SCENE 7 + SCENE 8 halten, bis „101“ erscheint.
+3. In der App „Vom Pult lesen“ (oben auf jeder Seite).
+4. SCENE 7 + SCENE 8 einmal zusammen drücken und warten, bis „101“ erscheint (etwa 40 s).
 
 **Pult schreiben:**
 1. FIXTURE 2 + FIXTURE 3 + SCENE 2 halten und einschalten → „rEAd“ blinkt.
@@ -75,8 +75,10 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | Firmware v2: Abbild per USB hochladen und zurücklesen | geprüft, Daten identisch |
 | WLAN/HTTP der Bridge | Access-Point-Start geprüft, HTTP-Zugriff im Heimnetz noch nicht getestet |
 | Windows-App | Szenen-Editor mit echten Pult-Daten, USB-Verbindung, alle Seiten geprüft |
-| iOS-App | baut in GitHub Actions, nicht auf einem Gerät getestet |
-| MIDI-Ausgang (App → Pult) | nicht getestet |
+| iOS-App | auf dem iPad über Bluetooth am Pult bestätigt (2026-12-16): Live, Lesen, Szene und Chase bearbeiten, Senden, Fehlermeldung bei Stromausfall |
+| MIDI-Ausgang (App → Pult) | am Pult bestätigt (2026-12-16) |
+| Wirkung am Licht | mit einer RGBW-Lampe (4 LEDs) geprüft (2026-12-16): Farben, Helligkeit, Fade ALL/ONLY, Joystick, Chases |
+| Pult-Einstellungen, „Vom Pult lesen“ auf jeder Seite (v1.16) | Windows gegen eine nachgebaute Bridge mit echtem Pult-Abbild geprüft: Einstellungen richtig gelesen, beim Senden ändern sich nur die geänderten Bytes, Live-Seite übernimmt den MIDI-Kanal. iPad nur gebaut |
 | Chase-Format | entschlüsselt per Differenz-Experiment am Pult; Editor Windows geprüft (Bytes identisch zum Pult-Format), iOS nur gebaut, bearbeiteter Chase ans Pult gesendet und dort abgespielt (2026-12-15) |
 | Fade/Speed | werden nicht gespeichert (reine Live-Fader) |
 | Einstellungsblock 0x0100 | entschlüsselt am Pult (MIDI-Kanal, Fade-Modus, Joystick-Zuordnung), siehe docs/PROTOCOL.md |
@@ -86,14 +88,14 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | Automatisch neu verbinden | Windows gegen nachgebaute Bridge geprüft (Verlust nach ca. 8 s erkannt, Neuversuch alle 4 s, nach „Trennen“ kein Neuversuch); iOS nur gebaut |
 | Bluetooth-Name | Firmware 3.1 wirbt den vollen Namen (3.0 kürzte auf 11 Zeichen); iPad-Suche hat die Bridge mit 3.0 gefunden (Rückmeldung 2026-12-07) |
 | Windows: Bridge-Einstellungen | gegen eine nachgebaute Bridge (HTTP) geprüft: laden, ändern, speichern, Neustart, automatisch wiederverbinden |
-| iOS: Bluetooth + Bridge-Einstellungen | nur gebaut |
+| iOS: Bluetooth | am Pult bestätigt (2026-12-16) |
 | Farbwahl inkl. Segmente | Windows geprüft (Anzeige, Farbrad, Segmentleisten); iOS nur gebaut |
 | Diagnose, WLAN-Fehlergrund, Netzsuche (Firmware 3.2) | Firmware baut; Windows gegen nachgebaute Bridge geprüft (Status, Protokoll, Netzsuche, verständliche Fehlermeldungen); iOS nur gebaut; am echten C3 noch nicht getestet (muss neu geflasht werden) |
 | iPad: Tastatur ausblenden, kleine Fenster | nur gebaut (Tippen außerhalb eines Textfelds blendet die Tastatur aus; die Ansichten brechen in schmalen Fenstern um) |
 | iPad: Geräte (v1.7) | nur gebaut, mit Xcode 27.2 / iOS-27-SDK. Geräte mit Name, DMX-Startadresse (1–192), 1–32 Kanälen und Kanalbelegung; Szenen-Seite mit Farbwählern und Reglern pro Gerät, einzelne Kanäle eingeklappt, freie Kanäle separat. Alte Lampentypen pro FIXTURE-Block werden beim ersten Start in Geräte übernommen. Mindestversion jetzt iPadOS 26 |
 | Windows: Geräte (v1.8) | geprüft: Übernahme der alten Lampentypen, Gerät anlegen/umbenennen/Typ/Adresse, Überschneidungswarnung, Belegungsübersicht, Gerätekarten (Farbe, Helligkeit, Strobe, Einzelkanäle synchron), schmales Fenster. Export/Import der Geräteliste (gleiches JSON wie iPad) nur gebaut, nicht über die Dateiauswahl getestet |
 | Stabiles WLAN (Firmware 3.5) | auf dem C3 geprüft (2026-12-15): rund 30-mal getrennt und neu verbunden, immer von selbst zurück, meist nach 4 bis 6 s; Update per WLAN bei schwachem Signal ohne Abbruch. Der Live-Modus über Bluetooth aus v1.14.0 ist wieder entfernt, er war nicht spürbar schneller |
-| Pult-Abbild im Flash der Bridge (v1.15, Firmware 3.6) | auf dem C3 geprüft (2026-12-15/16): 87 statt 14 KB RAM frei, Laden über WLAN mit Bluetooth an jedes Mal vollständig (vorher Abbruch), Empfang vom echten Pult bytegenau, übersteht Stromausfall und abgebrochenen Upload, Firmware-Update in 13 s. Nicht geprüft: Übertragung über Bluetooth, S3 |
+| Pult-Abbild im Flash der Bridge (v1.15, Firmware 3.6) | auf dem C3 geprüft (2026-12-15/16): 87 statt 14 KB RAM frei, Laden über WLAN mit Bluetooth an jedes Mal vollständig (vorher Abbruch), Empfang vom echten Pult bytegenau, übersteht Stromausfall (auch mitten im Lesen) und abgebrochenen Upload, Firmware-Update in 13 s; Lesen und Senden über Bluetooth mit dem iPad. Nicht geprüft: S3 |
 | Erstinstallation per USB (Windows, v1.13) | 19 Fälle gegen einen simulierten ESP-Bootloader bestanden (C3, S3, falscher Chip, zu kleiner Flash, Übertragungsfehler, Abbruch). Auf einem echten C3 über den Dialog installiert (29 s, Einstellungen blieben erhalten, Neustart ohne Ausstecken). Nicht geprüft: fabrikneues Board, S3 an echter Hardware |
 | Live-Modus (v1.12, Firmware 3.4) | Auf einem C3 gemessen (500 Testpakete, −80 dBm): im Median 2,6 ms bis zur Bridge, 75 % unter 5 ms, höchstens 65 ms. Update per WLAN auf echter Hardware geprüft (zweimal). Windows gegen eine simulierte Bridge mit Paketverlust geprüft. Nicht geprüft: Reaktionszeit des Pults, S3, iPad nur gebaut |
 | Gerätegruppen / Multibar (v1.11) | Windows geprüft (Testinstanz): Assistent „Mehrteiliges Gerät“ legt Steuerung + 4 × RGB auf freien Adressen an, Gruppenkarte in den Szenen mit gemeinsamem Speed-Regler, Farbknopf je Teil und „Farbe für alle Teile“. iPad nur gebaut. Dateiformat: neues optionales Feld `group` (ältere Versionen ignorieren es) |

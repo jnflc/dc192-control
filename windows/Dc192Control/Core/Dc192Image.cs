@@ -3,10 +3,16 @@ using System.Collections.Generic;
 
 namespace Dc192Control.Core;
 
+public enum JoystickAxis { Pan, Tilt }
+
+/// <summary>Channels within the fixture (1..16, 0 = none) that the joystick moves.</summary>
+public readonly record struct JoystickAssignment(int Coarse, int Fine, bool Reverse);
+
 /// <summary>
 /// 64 KiB memory image of the Botex DC-192 (as read/written over the front RS-485 port).
 /// Layout (see docs/PROTOCOL.md):
-///   0x0100        header "AA 55 AA 55 00 00 00 01"
+///   0x0100        settings: "AA 55 AA 55", MIDI channel (0-based), fade mode (00 = all, FF = pan/tilt only),
+///                 0x0106+f*8 joystick channels of fixture f, "99 66" at 0x01C6
 ///   0x0200+n*256  chase n (0..11): N, N step bytes (scene<<5|bank), ~N, "99 66"
 ///   0x0E00+s*256  scene s = bank*8 + scene (0..239):
 ///                 +0x00 "99 66", +0x02..0xC1 192 channel values (fixture-major: fixture*16 + channel),
@@ -36,19 +42,83 @@ public sealed class Dc192Image
     {
         if (data.Length != Size) throw new ArgumentException($"Ein DC-192-Abbild hat genau {Size} Byte (Datei: {data.Length} Byte).");
         Data = (byte[])data.Clone();
+        // Blank images of app versions up to 1.15 had no valid settings block.
+        if (LooksValid && (Data[SettingsEnd] != 0x99 || Data[SettingsEnd + 1] != 0x66)) WriteDefaultSettings(Data);
     }
 
     public static byte[] CreateBlank()
     {
         var d = new byte[Size];
         Array.Fill(d, (byte)0xFF);
-        byte[] hdr = { 0xAA, 0x55, 0xAA, 0x55, 0x00, 0x00, 0x00, 0x01 };
-        Array.Copy(hdr, 0, d, 0x100, hdr.Length);
+        WriteDefaultSettings(d);
         for (int c = 0; c < Chases; c++) d[ChaseBase + c * BlockSize] = 0;
         return d;
     }
 
     public bool LooksValid => Data[0x100] == 0xAA && Data[0x101] == 0x55 && Data[0x102] == 0xAA && Data[0x103] == 0x55;
+
+    // ---- settings block ----
+    public const int SettingsBase = 0x0100;
+    private const int JoystickBase = 0x0106;
+    private const int SettingsEnd = 0x01C6;
+
+    /// <summary>Channel 1, fade on all channels, no joystick channels; filler bytes as the console writes them.</summary>
+    private static void WriteDefaultSettings(byte[] d)
+    {
+        Array.Clear(d, SettingsBase, BlockSize);
+        d[0x100] = 0xAA; d[0x101] = 0x55; d[0x102] = 0xAA; d[0x103] = 0x55;
+        d[SettingsEnd] = 0x99; d[SettingsEnd + 1] = 0x66;
+        Array.Fill(d, (byte)0xFF, 0x01CC, 51);
+    }
+
+    /// <summary>MIDI channel the console listens on (1..16).</summary>
+    public int MidiChannel
+    {
+        get => Data[0x104] < 16 ? Data[0x104] + 1 : 1;
+        set { Data[0x104] = (byte)(Math.Clamp(value, 1, 16) - 1); Changed?.Invoke(this, EventArgs.Empty); }
+    }
+
+    /// <summary>True: the FADE TIME fader affects all channels; false: only pan/tilt.</summary>
+    public bool FadeAll
+    {
+        get => Data[0x105] == 0;
+        set { Data[0x105] = value ? (byte)0 : (byte)0xFF; Changed?.Invoke(this, EventArgs.Empty); }
+    }
+
+    // Per fixture: pan fine, pan coarse, the same reversed, tilt fine, tilt coarse, the same reversed.
+    private static int JoystickOffset(int fixture, JoystickAxis axis) => JoystickBase + fixture * 8 + (axis == JoystickAxis.Tilt ? 4 : 0);
+    private int JoystickByte(int o) => Data[o] <= ChannelsPerFixture ? Data[o] : 0;
+
+    public JoystickAssignment GetJoystick(int fixture, JoystickAxis axis)
+    {
+        int o = JoystickOffset(fixture, axis);
+        bool rev = JoystickByte(o) == 0 && JoystickByte(o + 1) == 0 && (JoystickByte(o + 2) != 0 || JoystickByte(o + 3) != 0);
+        if (rev) o += 2;
+        return new JoystickAssignment(JoystickByte(o + 1), JoystickByte(o), rev);
+    }
+
+    /// <summary>The console can hold a normal and a reversed assignment at once; the editor shows only one.</summary>
+    public bool HasBothDirections(int fixture, JoystickAxis axis)
+    {
+        int o = JoystickOffset(fixture, axis);
+        return (JoystickByte(o) | JoystickByte(o + 1)) != 0 && (JoystickByte(o + 2) | JoystickByte(o + 3)) != 0;
+    }
+
+    public void SetJoystick(int fixture, JoystickAxis axis, JoystickAssignment a)
+    {
+        int o = JoystickOffset(fixture, axis);
+        Array.Clear(Data, o, 4);
+        if (a.Reverse) o += 2;
+        Data[o] = (byte)Math.Clamp(a.Fine, 0, ChannelsPerFixture);
+        Data[o + 1] = (byte)Math.Clamp(a.Coarse, 0, ChannelsPerFixture);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ClearJoystick(int fixture)
+    {
+        Array.Clear(Data, JoystickBase + fixture * 8, 8);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
 
     public static int SceneIndex(int bank, int scene) => bank * ScenesPerBank + scene;
     public static int SceneOffset(int index) => SceneBase + index * BlockSize;

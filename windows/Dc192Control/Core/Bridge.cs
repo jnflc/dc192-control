@@ -502,7 +502,7 @@ public sealed class HttpBridge : IBridge
 /// <summary>High-level procedures: read the console memory, write it back.</summary>
 public static class Transfer
 {
-    /// <summary>Waits until the console has dumped its memory (user holds SCENE 7+8 in "rEAd" mode).</summary>
+    /// <summary>Waits until the console has dumped its memory (user presses SCENE 7+8 in "rEAd" mode).</summary>
     public static async Task<byte[]> ReceiveFromConsoleAsync(IBridge b, IProgress<(string text, double frac)> progress, CancellationToken ct)
     {
         int lastPackets = -1;

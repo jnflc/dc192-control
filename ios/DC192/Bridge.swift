@@ -214,7 +214,7 @@ private final class UploadProgress: NSObject, URLSessionTaskDelegate {
 }
 
 extension BridgeTransport {
-    /// Waits for the console dump (user holds SCENE 7+8 in "rEAd" mode) and returns the image.
+    /// Waits for the console dump (user presses SCENE 7+8 in "rEAd" mode) and returns the image.
     func receiveFromConsole(progress: @escaping (String, Double) -> Void) async throws -> [UInt8] {
         var last = -1
         while true {

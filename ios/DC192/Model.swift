@@ -20,8 +20,7 @@ struct Dc192Image: Equatable {
 
     init() {
         var d = [UInt8](repeating: 0xFF, count: Dc192Image.size)
-        let hdr: [UInt8] = [0xAA, 0x55, 0xAA, 0x55, 0x00, 0x00, 0x00, 0x01]
-        for (i, b) in hdr.enumerated() { d[0x100 + i] = b }
+        Dc192Image.writeDefaultSettings(&d)
         for c in 0..<Dc192Image.chases { d[Dc192Image.chaseBase + c * Dc192Image.blockSize] = 0 }
         data = d
     }
@@ -29,9 +28,83 @@ struct Dc192Image: Equatable {
     init?(bytes: [UInt8]) {
         guard bytes.count == Dc192Image.size else { return nil }
         data = bytes
+        // Blank images of app versions up to 1.15 had no valid settings block.
+        if looksValid && (data[Dc192Image.settingsEnd] != 0x99 || data[Dc192Image.settingsEnd + 1] != 0x66) {
+            Dc192Image.writeDefaultSettings(&data)
+        }
     }
 
     var looksValid: Bool { data[0x100] == 0xAA && data[0x101] == 0x55 && data[0x102] == 0xAA && data[0x103] == 0x55 }
+
+    // MARK: settings block (0x0100)
+
+    private static let joystickBase = 0x0106
+    private static let settingsEnd = 0x01C6
+
+    /// Channel 1, fade on all channels, no joystick channels; filler bytes as the console writes them.
+    private static func writeDefaultSettings(_ d: inout [UInt8]) {
+        for i in 0x100..<0x200 { d[i] = 0 }
+        d[0x100] = 0xAA; d[0x101] = 0x55; d[0x102] = 0xAA; d[0x103] = 0x55
+        d[settingsEnd] = 0x99; d[settingsEnd + 1] = 0x66
+        for i in 0x1CC..<0x1FF { d[i] = 0xFF }
+    }
+
+    /// MIDI channel the console listens on (1...16).
+    var midiChannel: Int {
+        get { data[0x104] < 16 ? Int(data[0x104]) + 1 : 1 }
+        set { data[0x104] = UInt8(min(max(newValue, 1), 16) - 1) }
+    }
+
+    /// True: the FADE TIME fader affects all channels; false: only pan/tilt.
+    var fadeAll: Bool {
+        get { data[0x105] == 0 }
+        set { data[0x105] = newValue ? 0 : 0xFF }
+    }
+
+    enum JoystickAxis: String, CaseIterable, Identifiable {
+        case pan = "Pan", tilt = "Tilt"
+        var id: String { rawValue }
+    }
+
+    /// Channels within the fixture (1...16, 0 = none) that the joystick moves.
+    struct JoystickAssignment: Equatable {
+        var coarse = 0
+        var fine = 0
+        var reverse = false
+    }
+
+    // Per fixture: pan fine, pan coarse, the same reversed, tilt fine, tilt coarse, the same reversed.
+    private static func joystickOffset(_ fixture: Int, _ axis: JoystickAxis) -> Int {
+        joystickBase + fixture * 8 + (axis == .tilt ? 4 : 0)
+    }
+
+    private func joystickByte(_ o: Int) -> Int { Int(data[o]) <= Dc192Image.channelsPerFixture ? Int(data[o]) : 0 }
+
+    func joystick(_ fixture: Int, _ axis: JoystickAxis) -> JoystickAssignment {
+        var o = Dc192Image.joystickOffset(fixture, axis)
+        let normal = joystickByte(o) != 0 || joystickByte(o + 1) != 0
+        let reversed = joystickByte(o + 2) != 0 || joystickByte(o + 3) != 0
+        if !normal && reversed { o += 2 }
+        return JoystickAssignment(coarse: joystickByte(o + 1), fine: joystickByte(o), reverse: !normal && reversed)
+    }
+
+    /// The console can hold a normal and a reversed assignment at once; the editor shows only one.
+    func hasBothDirections(_ fixture: Int, _ axis: JoystickAxis) -> Bool {
+        let o = Dc192Image.joystickOffset(fixture, axis)
+        return joystickByte(o) + joystickByte(o + 1) > 0 && joystickByte(o + 2) + joystickByte(o + 3) > 0
+    }
+
+    mutating func setJoystick(_ fixture: Int, _ axis: JoystickAxis, _ a: JoystickAssignment) {
+        var o = Dc192Image.joystickOffset(fixture, axis)
+        for i in 0..<4 { data[o + i] = 0 }
+        if a.reverse { o += 2 }
+        data[o] = UInt8(min(max(a.fine, 0), Dc192Image.channelsPerFixture))
+        data[o + 1] = UInt8(min(max(a.coarse, 0), Dc192Image.channelsPerFixture))
+    }
+
+    mutating func clearJoystick(_ fixture: Int) {
+        for i in 0..<8 { data[Dc192Image.joystickBase + fixture * 8 + i] = 0 }
+    }
 
     static func sceneIndex(bank: Int, scene: Int) -> Int { bank * scenesPerBank + scene }
     static func offset(_ index: Int) -> Int { sceneBase + index * blockSize }
