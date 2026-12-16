@@ -1,12 +1,31 @@
 #include "config.h"
 #include "board.h"
-#include <Preferences.h>
+#include <nvs.h>
+#include <stdlib.h>
 
 BridgeConfig g_cfg;
-static Preferences P;
 
-static String jsonEsc(const String& s) {
-  String o;
+// Same namespace, keys and value types as Arduino's Preferences in the firmwares up to 3.6.0.
+static struct {
+  nvs_handle_t h = 0;
+  Str getString(const char* k, const char* def) {
+    size_t n = 0;
+    if (nvs_get_str(h, k, nullptr, &n) != ESP_OK || !n) return def;
+    Str s(n, 0);
+    if (nvs_get_str(h, k, &s[0], &n) != ESP_OK) return def;
+    s.resize(n - 1);   // without the final zero
+    return s;
+  }
+  bool getBool(const char* k, bool def) { uint8_t v; return nvs_get_u8(h, k, &v) == ESP_OK ? v == 1 : def; }
+  int getInt(const char* k, int def) { int32_t v; return nvs_get_i32(h, k, &v) == ESP_OK ? (int)v : def; }
+  void putString(const char* k, const Str& v) { if (nvs_set_str(h, k, v.c_str()) == ESP_OK) nvs_commit(h); }
+  void putBool(const char* k, bool v) { if (nvs_set_u8(h, k, v ? 1 : 0) == ESP_OK) nvs_commit(h); }
+  void putInt(const char* k, int v) { if (nvs_set_i32(h, k, v) == ESP_OK) nvs_commit(h); }
+  void clear() { if (nvs_erase_all(h) == ESP_OK) nvs_commit(h); }
+} P;
+
+static Str jsonEsc(const Str& s) {
+  Str o;
   for (char c : s) {
     if (c == '"' || c == '\\') { o += '\\'; o += c; }
     else if ((uint8_t)c < 0x20) o += ' ';
@@ -16,7 +35,7 @@ static String jsonEsc(const String& s) {
 }
 
 void cfgLoad() {
-  P.begin("dc192", false);
+  if (!P.h) nvs_open("dc192", NVS_READWRITE, &P.h);
   g_cfg.host = P.getString("host", "dc192");
   g_cfg.bleName = P.getString("ble_name", "DC192-Bridge");
   g_cfg.wifiOn = P.getBool("wifi", true);
@@ -32,26 +51,26 @@ void cfgLoad() {
   if (!g_cfg.wifiOn && !g_cfg.bleOn) g_cfg.bleOn = true;  // never lock ourselves out
 }
 
-static bool parseBool(const String& v, bool& out) {
-  String s = v; s.toLowerCase(); s.trim();
+static bool parseBool(const Str& v, bool& out) {
+  Str s = trim(lower(v));
   if (s == "1" || s == "on" || s == "true" || s == "an" || s == "ja") { out = true; return true; }
   if (s == "0" || s == "off" || s == "false" || s == "aus" || s == "nein") { out = false; return true; }
   return false;
 }
 
-static bool parseInt(const String& v, int lo, int hi, int& out) {
-  String s = v; s.trim();
+static bool parseInt(const Str& v, int lo, int hi, int& out) {
+  Str s = trim(v);
   if (!s.length()) return false;
-  for (size_t i = 0; i < s.length(); i++) if (!isDigit(s[i])) return false;
-  long x = s.toInt();
+  for (size_t i = 0; i < s.length(); i++) if (s[i] < '0' || s[i] > '9') return false;
+  long x = strtol(s.c_str(), nullptr, 10);
   if (x < lo || x > hi) return false;
   out = (int)x;
   return true;
 }
 
-static bool validHost(const String& s) {
+static bool validHost(const Str& s) {
   if (s.length() < 1 || s.length() > 31) return false;
-  for (char c : s) if (!(isAlphaNumeric(c) || c == '-')) return false;
+  for (char c : s) if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-')) return false;
   return s[0] != '-';
 }
 
@@ -64,8 +83,8 @@ static bool validMidiPin(int p) {
 #endif
 }
 
-String cfgSet(const String& keyIn, const String& value) {
-  String key = keyIn; key.trim(); key.toLowerCase();
+Str cfgSet(const Str& keyIn, const Str& value) {
+  const Str key = lower(trim(keyIn));
   bool b; int i;
   if (key == "host") {
     if (!validHost(value)) return "Hostname: 1-31 Zeichen, nur Buchstaben, Ziffern und Bindestrich";
@@ -109,22 +128,22 @@ String cfgSet(const String& keyIn, const String& value) {
   return "";
 }
 
-String cfgJson() {
-  String s = "{";
+Str cfgJson() {
+  Str s = "{";
   s += "\"board\":\"" BOARD_NAME "\"";
   s += ",\"host\":\"" + jsonEsc(g_cfg.host) + "\"";
   s += ",\"ble_name\":\"" + jsonEsc(g_cfg.bleName) + "\"";
-  s += ",\"wifi\":" + String(g_cfg.wifiOn ? 1 : 0);
-  s += ",\"ble\":" + String(g_cfg.bleOn ? 1 : 0);
+  s += ",\"wifi\":" + Str(g_cfg.wifiOn ? "1" : "0");
+  s += ",\"ble\":" + Str(g_cfg.bleOn ? "1" : "0");
   s += ",\"ssid\":\"" + jsonEsc(g_cfg.ssid) + "\"";
-  s += ",\"pass_set\":" + String(g_cfg.pass.length() ? "true" : "false");
-  s += ",\"ap\":" + String(g_cfg.apFallback ? 1 : 0);
+  s += ",\"pass_set\":" + Str(g_cfg.pass.length() ? "true" : "false");
+  s += ",\"ap\":" + Str(g_cfg.apFallback ? "1" : "0");
   s += ",\"ap_ssid\":\"" + jsonEsc(g_cfg.apSsid) + "\"";
-  s += ",\"ap_pass_set\":" + String(g_cfg.apPass.length() ? "true" : "false");
-  s += ",\"tx_gap\":" + String(g_cfg.txGap);
-  s += ",\"baud\":" + String(g_cfg.baud);
-  s += ",\"midi_pin\":" + String(g_cfg.midiPin);
-  s += ",\"midi_pin_default\":" + String(DEFAULT_MIDI_PIN);
+  s += ",\"ap_pass_set\":" + Str(g_cfg.apPass.length() ? "true" : "false");
+  s += ",\"tx_gap\":" + std::to_string(g_cfg.txGap);
+  s += ",\"baud\":" + std::to_string(g_cfg.baud);
+  s += ",\"midi_pin\":" + std::to_string(g_cfg.midiPin);
+  s += ",\"midi_pin_default\":" + std::to_string(DEFAULT_MIDI_PIN);
   s += "}";
   return s;
 }

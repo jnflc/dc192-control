@@ -12,7 +12,8 @@ typedef void (*LinkEventFn)(const char* ev, int a, int b);
 
 void linkBegin(uint32_t baud);
 void linkPoll();
-void linkFeed(const char* s, size_t n);  // test hook: inject received characters
+void linkFeed(const char* s, size_t n);  // received characters (link_parser.cpp)
+void linkEmit(const char* ev, int a, int b);
 void linkResetReceive();
 bool linkStartSend(uint32_t gapMs);
 void linkAbortSend();

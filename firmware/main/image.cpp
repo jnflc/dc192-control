@@ -1,7 +1,7 @@
 #include "image.h"
-#include <Arduino.h>
-#include <Preferences.h>
 #include <esp_partition.h>
+#include <nvs.h>
+#include <string.h>
 #include "blog.h"
 
 static uint8_t g_blank[1] = {0xFF};
@@ -29,18 +29,17 @@ static void eraseFree() {
 
 void imgBegin() {
   g_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr);
-  spi_flash_mmap_handle_t h;
+  esp_partition_mmap_handle_t h;
   const void* m = nullptr;
-  if (!g_part || g_part->size < 2 * IMG_SIZE || esp_partition_mmap(g_part, 0, 2 * IMG_SIZE, SPI_FLASH_MMAP_DATA, &m, &h) != ESP_OK) {
+  if (!g_part || g_part->size < 2 * IMG_SIZE || esp_partition_mmap(g_part, 0, 2 * IMG_SIZE, ESP_PARTITION_MMAP_DATA, &m, &h) != ESP_OK) {
     g_part = nullptr;
     blog("Abbild: kein Speicherbereich im Flash");
     return;
   }
   g_map = (const uint8_t*)m;
-  Preferences p;
-  p.begin("image", true);
-  uint8_t s = p.getUChar("slot", 0xFF);
-  p.end();
+  uint8_t s = 0xFF;
+  nvs_handle_t p;
+  if (nvs_open("image", NVS_READONLY, &p) == ESP_OK) { if (nvs_get_u8(p, "slot", &s) != ESP_OK) s = 0xFF; nvs_close(p); }
   g_imgValid = s < 2;
   g_cur = g_imgValid ? s : 0;
   g_img = g_map + g_cur * IMG_SIZE;
@@ -67,10 +66,9 @@ bool imgWrite(uint32_t at, const uint8_t* b, size_t n) {
 bool imgCommit() {
   if (!g_part) return false;
   uint8_t s = g_cur ^ 1;
-  Preferences p;
-  p.begin("image", false);
-  bool ok = p.putUChar("slot", s) == 1;
-  p.end();
+  nvs_handle_t p;
+  bool ok = nvs_open("image", NVS_READWRITE, &p) == ESP_OK;
+  if (ok) { ok = nvs_set_u8(p, "slot", s) == ESP_OK && nvs_commit(p) == ESP_OK; nvs_close(p); }
   if (!ok) { blog("Abbild: Speichern fehlgeschlagen"); return false; }
   g_cur = s;
   g_img = g_map + s * IMG_SIZE;

@@ -1,5 +1,5 @@
 #pragma once
-#include <Arduino.h>
+#include "util.h"
 
 // Bluetooth LE: a text command channel (same line protocol as the USB serial console) and a
 // standard BLE-MIDI service whose messages go to the DIN MIDI output.
@@ -12,19 +12,18 @@
 
 typedef void (*BleMidiFn)(const uint8_t* b, size_t n);
 
-void bleBegin(const String& name, BleMidiFn midi);
+void bleBegin(const Str& name, BleMidiFn midi);
 // Pause / resume (see live.cpp): bleEnd frees the radio and memory, bleStart uses the values of bleBegin.
 void bleEnd();
 void bleStart();
 bool bleConnected();
 // Next complete command line received over BLE (without '\n'); false if none.
-bool bleReadLine(String& line);
+bool bleReadLine(Str& line);
 
-// Print target that sends to the connected BLE client.
-class BleOut : public Print {
+// Output that sends to the connected BLE client, line by line.
+class BleOut : public Out {
  public:
-  size_t write(uint8_t c) override;
-  size_t write(const uint8_t* b, size_t n) override;
-  void flush() override;
+  void write(const char* b, size_t n) override;
+  void flush();
 };
 extern BleOut g_bleOut;

@@ -1,0 +1,5 @@
+# Added to sdkconfig.defaults for the QEMU test build, see emulator.py.
+CONFIG_DC192_EMULATOR=y
+CONFIG_ETH_USE_OPENETH=y
+CONFIG_BT_ENABLED=n
+CONFIG_MDNS_PREDEF_NETIF_ETH=y

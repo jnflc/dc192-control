@@ -1,11 +1,16 @@
 #include "blog.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
-#include <stdarg.h>
+#include <esp_attr.h>
+#include <esp_system.h>
+#include <stdio.h>
+#include <string.h>
+#include <utility>
 
 static const int LINES = 80, LEN = 120;
 static char g_lines[LINES][LEN];
-static int g_next = 0, g_count = 0;
+static int g_count = 0;
+static uint32_t g_total = 0;               // lines written since the start; line n is in g_lines[n % LINES]
 static SemaphoreHandle_t g_mtx = nullptr;
 
 // The last lines also stay in RTC memory, which survives every restart except a power cut: after a crash or a
@@ -23,8 +28,7 @@ void blogBegin() {
       char* l = g_keep[(g_keepNext + i) % KEEP];
       l[LEN - 1] = 0;
       if (!l[0]) continue;
-      snprintf(g_lines[g_next], LEN, "(vorher) %s", l);
-      g_next = (g_next + 1) % LINES;
+      snprintf(g_lines[g_total++ % LINES], LEN, "(vorher) %.*s", LEN - 10, l);
       g_count++;
     }
   }
@@ -43,33 +47,37 @@ void blog(const char* fmt, ...) {
   vsnprintf(msg + n, sizeof(msg) - n, fmt, ap);
   va_end(ap);
   xSemaphoreTake(g_mtx, portMAX_DELAY);
-  memcpy(g_lines[g_next], msg, LEN);
-  g_next = (g_next + 1) % LINES;
+  memcpy(g_lines[g_total++ % LINES], msg, LEN);
   if (g_count < LINES) g_count++;
   memcpy(g_keep[g_keepNext], msg, LEN);
   g_keepNext = (g_keepNext + 1) % KEEP;
   xSemaphoreGive(g_mtx);
 }
 
-void blogDump(Print& out, const char* prefix) {
+void blogDump(Out& out, const char* prefix) {
   if (!g_mtx) blogBegin();
-  static char copy[LINES][LEN];
+  // Line by line: the output can be slow (Bluetooth), and a copy of the whole log would cost 10 KB of RAM.
   xSemaphoreTake(g_mtx, portMAX_DELAY);
-  int count = g_count, first = (g_next - g_count + LINES) % LINES;
-  for (int i = 0; i < count; i++) memcpy(copy[i], g_lines[(first + i) % LINES], LEN);
+  const uint32_t end = g_total, first = end - g_count;
   xSemaphoreGive(g_mtx);
-  for (int i = 0; i < count; i++) { out.print(prefix); out.println(copy[i]); }
+  for (uint32_t n = first; n != end; n++) {
+    char line[LEN];
+    xSemaphoreTake(g_mtx, portMAX_DELAY);
+    const bool gone = g_total - n > (uint32_t)LINES;   // overwritten by newer lines meanwhile
+    if (!gone) memcpy(line, g_lines[n % LINES], LEN);
+    xSemaphoreGive(g_mtx);
+    if (gone) continue;
+    out.print(prefix);
+    out.println(line);
+  }
 }
 
-String blogText() {
-  String s;
-  class StrPrint : public Print {
-   public:
-    String& s;
-    explicit StrPrint(String& t) : s(t) {}
-    size_t write(uint8_t c) override { s += (char)c; return 1; }
-  } p(s);
-  s.reserve(LINES * 60);
-  blogDump(p, "");
-  return s;
+Str blogText() {
+  struct StrOut : Out {
+    Str s;
+    void write(const char* b, size_t n) override { s.append(b, n); }
+  } o;
+  o.s.reserve(LINES * 60);
+  blogDump(o, "");
+  return std::move(o.s);
 }

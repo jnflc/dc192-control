@@ -1,0 +1,36 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>DC-192 Bridge</title>
+<style>body{font-family:system-ui,sans-serif;max-width:680px;margin:2em auto;padding:0 1em;color:#222}
+button{padding:.6em 1em;margin:.2em;border-radius:6px;border:1px solid #888;background:#f4f4f4}
+pre{background:#f0f0f0;padding:1em;border-radius:6px;white-space:pre-wrap}
+label{display:block;margin:.4em 0}label span{display:inline-block;width:14em}input{padding:.3em}</style></head><body>
+<h1>DC-192 Bridge</h1>
+<p>Die Apps (Windows / iPad) sind der eigentliche Editor. Diese Seite zeigt den Zustand, erlaubt Sicherungen und alle Einstellungen.</p>
+<pre id="st">...</pre>
+<button onclick="location='/api/image'">Speicherabbild herunterladen</button>
+<input type="file" id="f"><button onclick="up()">Abbild hochladen</button>
+<button onclick="post('/api/send')">An Pult senden</button>
+<button onclick="post('/api/receive')">Empfang zurücksetzen</button>
+<h3>Firmware aktualisieren</h3><input type="file" id="fw" accept=".bin"><button onclick="upd()">Firmware hochladen</button>
+<h3>Einstellungen</h3><form id="cf"></form>
+<button onclick="save()">Speichern und neu starten</button>
+<h3>Protokoll</h3><button onclick="lg()">Aktualisieren</button><pre id="lg"></pre>
+<script>
+async function lg(){document.getElementById('lg').textContent=await (await fetch('/api/log')).text()}
+const F=[['host','Hostname (.local)'],['ble_name','Bluetooth-Name'],['wifi','WLAN an','b'],['ble','Bluetooth an','b'],
+['ssid','WLAN-Netz (SSID)'],['pass','WLAN-Passwort','p'],['ap','Eigener Access Point als Rückfall','b'],['ap_ssid','Access-Point-Name'],
+['ap_pass','Access-Point-Passwort','p'],['tx_gap','Sendepause (ms)'],['baud','Pult-Baudrate'],['midi_pin','MIDI-Ausgang (GPIO)']];
+async function st(){try{let r=await fetch('/api/status');document.getElementById('st').textContent=JSON.stringify(await r.json(),null,1)}catch(e){}}
+async function post(u,b){let r=await fetch(u,{method:'POST',body:b});alert(await r.text());st()}
+async function up(){let f=document.getElementById('f').files[0];if(!f)return;let r=await fetch('/api/image',{method:'PUT',body:f});alert(await r.text());st()}
+async function upd(){let f=document.getElementById('fw').files[0];if(!f)return;let r=await fetch('/api/update',{method:'POST',body:f});alert(await r.text())}
+async function cfg(){let c=await (await fetch('/api/config')).json();let h='';for(const[k,l,t]of F){
+ if(t=='b')h+=`<label><span>${l}</span><input type=checkbox id=${k} ${c[k]?'checked':''}></label>`;
+ else if(t=='p')h+=`<label><span>${l}</span><input type=password id=${k} placeholder="${c[k+'_set']?'(gesetzt, leer = unverändert)':'(leer)'}"></label>`;
+ else h+=`<label><span>${l}</span><input id=${k} value="${c[k]}"></label>`}document.getElementById('cf').innerHTML=h}
+async function save(){let p=new URLSearchParams();for(const[k,l,t]of F){let e=document.getElementById(k);
+ if(t=='b')p.append(k,e.checked?1:0);else if(t=='p'){if(e.value)p.append(k,e.value)}else p.append(k,e.value)}
+ let r=await (await fetch('/api/config',{method:'POST',body:p})).json();
+ if(!r.ok){alert(r.errors.join('\n'));return}await fetch('/api/restart',{method:'POST'});alert('Gespeichert, Bridge startet neu')}
+st();cfg();lg();setInterval(st,2000)
+</script></body></html>

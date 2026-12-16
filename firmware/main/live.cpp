@@ -1,10 +1,13 @@
 #include "live.h"
-#include <WiFi.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <lwip/sockets.h>
-#include <esp_wifi.h>
 #include "ble.h"
 #include "blog.h"
 #include "config.h"
+#include "net.h"
+#include "util.h"
 
 static const uint32_t LIVE_HOLD_MS = 60000;
 
@@ -37,15 +40,7 @@ static bool receiveOne(int flags) {
   socklen_t fl = sizeof(from);
   int n = recvfrom(g_sock, d, sizeof(d), flags, (sockaddr*)&from, &fl);
   if (n < 0) return false;
-  uint32_t us = micros();
-#ifdef LIVE_DIAG
-  if (n == 7 && d[0] == 'D' && d[1] == 'L' && d[2] == 'X') {   // experiment: TX power (0.25 dBm)
-    if (d[5]) esp_wifi_set_max_tx_power(d[5]);
-    int8_t pw = 0; uint8_t pr = 0; wifi_ps_type_t ps; esp_wifi_get_max_tx_power(&pw); esp_wifi_get_protocol(WIFI_IF_STA, &pr); esp_wifi_get_ps(&ps);
-    blog("Diag: power %d protocol %d ps %d ch %d bssid %s", pw, pr, (int)ps, (int)WiFi.channel(), WiFi.BSSIDstr().c_str());
-    return true;
-  }
-#endif
+  uint32_t us = (uint32_t)esp_timer_get_time();
   if (n < 5 || n > 69 || d[0] != 'D' || d[1] != 'L' || (d[2] != 'K' && d[2] != 'M')) return true;
   if (d[2] == 'M' && n > 5 && firstTime(from.sin_addr.s_addr, from.sin_port, d[3] | (d[4] << 8))) g_midiOut(d + 5, n - 5);
   g_lastMs = millis();
@@ -63,7 +58,7 @@ static void liveTask(void*) {
 
 static void startTask() {
   // Measured on a C3 board: fewer late packets at 15 dBm than at full power (20 dBm).
-  if (g_cfg.bleOn) WiFi.setTxPower(WIFI_POWER_15dBm);
+  if (g_cfg.bleOn) netTxPower(60);
   g_live = true;
   g_task = true;
   if (xTaskCreate(liveTask, "live", 3072, nullptr, 10, nullptr) != pdPASS) g_task = false;  // loop() keeps polling
@@ -73,8 +68,8 @@ static void startTask() {
 void radioQuiet(bool on) {
   if (on == g_quiet || !g_cfg.bleOn) return;
   g_quiet = on;
-  if (on) { bleEnd(); WiFi.setSleep(false); }
-  else { WiFi.setSleep(true); bleStart(); }
+  if (on) { bleEnd(); netSleep(false); }
+  else { netSleep(true); bleStart(); }
 }
 
 void liveBegin(LiveMidiFn midi) {
@@ -87,7 +82,7 @@ void liveBegin(LiveMidiFn midi) {
   if (g_sock < 0 || bind(g_sock, (sockaddr*)&a, sizeof(a)) < 0) { blog("Live: UDP-Port %u nicht verfuegbar", LIVE_PORT); g_sock = -1; return; }
   timeval tv = {0, 200000};
   setsockopt(g_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-  if (!g_cfg.bleOn) { WiFi.setSleep(false); startTask(); }  // without Bluetooth there is no reason to sleep at all
+  if (!g_cfg.bleOn) { netSleep(false); startTask(); }  // without Bluetooth there is no reason to sleep at all
 }
 
 void livePoll(bool busy) {
@@ -102,8 +97,8 @@ void livePoll(bool busy) {
     blog("Live: an (Bluetooth pausiert)");
   } else if (!g_wanted && g_live) {
     g_live = false;
-    while (g_task) delay(5);
-    WiFi.setTxPower(WIFI_POWER_19_5dBm);
+    while (g_task) delayMs(5);
+    netTxPower(78);
     radioQuiet(false);
     blog("Live: aus (Bluetooth wieder an)");
   }
