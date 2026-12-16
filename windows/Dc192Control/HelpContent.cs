@@ -63,6 +63,14 @@ Noten 0–11 = Chase 1–12, 12–19 = Szene 1–8, 20–49 = Bank 1–30, 50 = 
 Die hintere USB-Buchse („USB MIDI“) sendet nur im MIDI-Betrieb (Schalter auf MIDI) – dann meldet das Pult seine Tastendrücke an den Computer, nimmt aber keine Befehle an.
 Als Ausgang eignet sich ein USB-MIDI-Interface an MIDI IN des Pults oder die Bridge selbst (DIN-Buchse an GPIO0 beim C3 bzw. GPIO17 beim S3, einstellbar; siehe Hardware-Anleitung). Über WLAN schaltet die Bridge (ab Firmware 3.4) in einen Live-Modus mit kurzer Verzögerung, solange diese Seite offen ist; Bluetooth pausiert dabei und kommt eine Minute nach dem Verlassen der Seite zurück.
 
+KI-ZUGRIFF
+• Ein KI-Programm deiner Wahl kann in dieser App Szenen erstellen, wenn es MCP unterstützt (Model Context Protocol, z. B. Claude). Beispiel: „Baue in einer freien Bank ein ruhiges Lauflicht in Blau und Türkis für alle Lampen.“
+• Einrichten: Seite „KI-Zugriff“ → Zugriff einschalten → „Konfiguration kopieren“ und in die MCP-Einstellungen des KI-Programms einfügen, danach das Programm neu starten. Programme, die eine Adresse erwarten, verbinden sich über „Adresse und Schlüssel“.
+• Die KI sieht deine Geräte mit Namen und Belegung. Je genauer sie auf der Seite „Geräte“ stehen, desto besser das Ergebnis.
+• Sie ändert nur den Stand in dieser App. Jede Änderung steht auf der Seite und lässt sich zurücknehmen (bis die App beendet wird, höchstens die letzten 50). Zum Senden öffnet sie nur das Fenster „An Pult senden“; bestätigen musst du selbst.
+• „Live-Steuerung erlauben“ ist getrennt schaltbar. Dann kann die KI Bänke, Szenen und Chases abspielen, die schon im Pult gespeichert sind.
+• Der Zugang ist nur von diesem PC aus erreichbar. Was die KI liest (Geräte, Szenen, Einstellungen), geht an den Anbieter deines KI-Programms.
+
 BRIDGE
 • Bluetooth: „Suchen“, Bridge wählen, „Verbinden“. Braucht Bluetooth am PC. Keine Kopplung nötig.
 • WLAN: Ohne Heimnetz spannt die Bridge „DC192-Bridge“ auf (Passwort dc192bridge, http://192.168.4.1). Im Heimnetz ist sie als http://dc192.local erreichbar; dort gibt es auch eine Weboberfläche.

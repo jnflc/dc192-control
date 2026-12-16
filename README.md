@@ -24,8 +24,9 @@ Szenen-Editor und Fernsteuerung für das DMX-Pult **Botex DC-192**. Es gibt eine
 | `windows/` | Windows-11-App (WinUI 3, .NET 8, entpackt/self-contained) |
 | `ios/` | iPadOS/iOS-App (SwiftUI, CoreBluetooth, CoreMIDI, Bonjour), ab iPadOS 26. Das Projekt wird mit XcodeGen erzeugt und in GitHub Actions mit Xcode 27 gebaut |
 | `tools/` | Python-Werkzeuge (`dc192_link.py` für Lesen/Schreiben per Kommandozeile) |
+| `shared/` | gemeinsame Beschreibung der KI-Werkzeuge für beide Apps |
 | `captures/` | erste Speicher-Sicherung des Pults (Referenz) |
-| `docs/` | Protokoll, Speicherformat, Hardware |
+| `docs/` | Protokoll, Speicherformat, Hardware, KI-Zugriff |
 
 ## Builds
 
@@ -64,6 +65,8 @@ Bei sehr langen Ordnerpfaden scheitert der WinUI-XAML-Compiler ohne Meldung. Dan
 1. FIXTURE 2 + FIXTURE 3 + SCENE 2 halten und einschalten → „rEAd“ blinkt.
 2. In der App „An Pult senden“. Das Pult zeigt „reCe“, dann „101“.
 
+**Szenen mit einer KI erstellen:** Beide Apps enthalten einen MCP-Server, über den ein KI-Programm deiner Wahl Szenen, Chases und Geräte bearbeiten kann. Er ist ab Werk aus. Anleitung: [docs/KI-ZUGRIFF.md](docs/KI-ZUGRIFF.md).
+
 Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Teststand (2026-12-07)
@@ -79,6 +82,7 @@ Details: [docs/HARDWARE.md](docs/HARDWARE.md), [docs/PROTOCOL.md](docs/PROTOCOL.
 | MIDI-Ausgang (App → Pult) | am Pult bestätigt (2026-12-16) |
 | Wirkung am Licht | mit einer RGBW-Lampe (4 LEDs) geprüft (2026-12-16): Farben, Helligkeit, Fade ALL/ONLY, Joystick, Chases |
 | Pult-Einstellungen, „Vom Pult lesen“ auf jeder Seite (v1.16) | Windows gegen eine nachgebaute Bridge mit echtem Pult-Abbild geprüft: Einstellungen richtig gelesen, beim Senden ändern sich nur die geänderten Bytes, Live-Seite übernimmt den MIDI-Kanal. iPad nur gebaut |
+| KI-Zugriff (v1.17) | `tools/test_mcp.py` besteht gegen die Windows-App und gegen die iPad-App im Simulator; Windows zusätzlich mit dem offiziellen Python-SDK (stdio und HTTP) und einer KI (Claude Haiku), die fünf Szenen und einen Chase fehlerfrei angelegt hat. Noch nicht getestet: fertige KI-Programme wie Claude Desktop, ein echtes iPad, die Live-Steuerung am Pult |
 | Chase-Format | entschlüsselt per Differenz-Experiment am Pult; Editor Windows geprüft (Bytes identisch zum Pult-Format), iOS nur gebaut, bearbeiteter Chase ans Pult gesendet und dort abgespielt (2026-12-15) |
 | Fade/Speed | werden nicht gespeichert (reine Live-Fader) |
 | Einstellungsblock 0x0100 | entschlüsselt am Pult (MIDI-Kanal, Fade-Modus, Joystick-Zuordnung), siehe docs/PROTOCOL.md |

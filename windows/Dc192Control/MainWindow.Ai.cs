@@ -14,7 +14,8 @@ namespace Dc192Control;
 public sealed partial class MainWindow : IMcpHost
 {
     private const int MaxUndo = 50;
-    private sealed record AiChange(string What, byte[] Image, string Devices, byte[] ImageAfter, string DevicesAfter);
+    private const string BridgeImageLoaded = "Abbild aus der Bridge geladen";
+    private sealed record AiChange(string What, byte[] Image, string Devices, byte[] ImageAfter, string DevicesAfter, int LiveChannel);
 
     private readonly List<AiChange> _aiUndo = new();
     private McpServer? _mcp;
@@ -101,11 +102,11 @@ public sealed partial class MainWindow : IMcpHost
 
     private async void AiUndo_Click(object sender, RoutedEventArgs e)
     {
-        try { ShowInfo("Zurückgenommen: " + ((IMcpHost)this).Undo(false), InfoBarSeverity.Success); }
+        try { ((IMcpHost)this).Undo(false); }
         catch (McpToolException)
         {
             if (!await ConfirmAsync("KI-Änderung zurücknehmen", "Seit der letzten KI-Änderung wurde noch etwas bearbeitet. Das geht dabei auch verloren.", "Zurücknehmen")) return;
-            if (_aiUndo.Count > 0) ShowInfo("Zurückgenommen: " + ((IMcpHost)this).Undo(true), InfoBarSeverity.Success);
+            if (_aiUndo.Count > 0) ((IMcpHost)this).Undo(true);
         }
     }
 
@@ -147,7 +148,7 @@ public sealed partial class MainWindow : IMcpHost
         var devBefore = Device.Export(_devices);
         if (image != null) ReplaceImage(image);
         if (devices != null) ReplaceDevices(devices);
-        _aiUndo.Add(new AiChange(what, before, devBefore, (byte[])_img.Data.Clone(), Device.Export(_devices)));
+        _aiUndo.Add(new AiChange(what, before, devBefore, (byte[])_img.Data.Clone(), Device.Export(_devices), _settings.MidiChannel));
         if (_aiUndo.Count > MaxUndo) _aiUndo.RemoveAt(0);
         AiLogAdd(what);
         ShowInfo(what + ". Zurücknehmen kannst du das auf der Seite „KI-Zugriff“.", InfoBarSeverity.Informational, "KI");
@@ -162,8 +163,10 @@ public sealed partial class MainWindow : IMcpHost
             throw new McpToolException("The user has edited something since the last AI change; undoing would discard that as well. Ask the user, then use force");
         _aiUndo.RemoveAt(_aiUndo.Count - 1);
         ReplaceImage(new Dc192Image(c.Image));
+        if (c.What == BridgeImageLoaded) AdoptMidiChannel(c.LiveChannel);
         if (Device.Export(_devices) != c.Devices) ReplaceDevices(Device.ImportOrEmpty(c.Devices));
         AiLogAdd("Zurückgenommen: " + c.What);
+        ShowInfo("Zurückgenommen: " + c.What, InfoBarSeverity.Informational, "KI");
         return c.What;
     }
 
@@ -184,7 +187,7 @@ public sealed partial class MainWindow : IMcpHost
         if (!(await b.GetStatusAsync()).ImageValid) throw new McpToolException("The bridge has no stored image yet. The user has to read the console first");
         var img = new Dc192Image(await b.GetImageAsync());
         if (!img.LooksValid) throw new McpToolException("The image in the bridge is not a DC-192 memory image");
-        ((IMcpHost)this).Commit("Abbild aus der Bridge geladen", img, null);
+        ((IMcpHost)this).Commit(BridgeImageLoaded, img, null);
         AdoptMidiChannel(img.MidiChannel);
         return $"Loaded: {img.RecordedSceneCount} recorded scenes, MIDI channel {img.MidiChannel}";
     }

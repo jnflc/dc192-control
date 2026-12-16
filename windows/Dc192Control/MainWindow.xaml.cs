@@ -325,12 +325,13 @@ public sealed partial class MainWindow : Window
         return ok;
     }
 
-    private async Task<bool> ConfirmAsync(string title, string text, string primary)
+    /// <param name="careful">Enter cancels: for steps that overwrite the console, and because an AI can open the dialog while the user is typing.</param>
+    private async Task<bool> ConfirmAsync(string title, string text, string primary, bool careful = false)
     {
         var dlg = new ContentDialog
         {
             Title = title, Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = primary, CloseButtonText = "Abbrechen", DefaultButton = ContentDialogButton.Primary,
+            PrimaryButtonText = primary, CloseButtonText = "Abbrechen", DefaultButton = careful ? ContentDialogButton.Close : ContentDialogButton.Primary,
             XamlRoot = Content.XamlRoot
         };
         return await dlg.ShowAsync() == ContentDialogResult.Primary;
@@ -372,7 +373,7 @@ public sealed partial class MainWindow : Window
                 $"Das Pult hört danach auf MIDI-Kanal {_img.MidiChannel}.\n\n" +
                 "Vorbereitung am Pult:\n1. Schalter auf DMX, Pult ausschalten.\n" +
                 "2. FIXTURE 2 + FIXTURE 3 + SCENE 2 gedrückt halten und einschalten – „rEAd“ blinkt.\n\nDann hier auf „Senden“ klicken.",
-                "Senden")) return;
+                "Senden", careful: true)) return;
         var b = _bridge!;
         var data = (byte[])_img.Data.Clone();
         int channel = _img.MidiChannel;

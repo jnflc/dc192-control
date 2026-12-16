@@ -8,12 +8,13 @@ import SwiftUI
 @MainActor
 final class McpAccess: ObservableObject, McpHost {
     static let port: UInt16 = 19210
+    private static let bridgeImageLoaded = "Abbild aus der Bridge geladen"
     private static let modern = "2026-07-28"
     private static let legacy = ["2025-11-25", "2025-06-18", "2025-03-26"]
     private static let metaVersion = "io.modelcontextprotocol/protocolVersion"
     private static let metaCaps = "io.modelcontextprotocol/clientCapabilities"
 
-    struct Change { let what: String; let image: Dc192Image; let devices: [Device]; let imageAfter: Dc192Image; let devicesAfter: [Device] }
+    struct Change { let what: String; let image: Dc192Image; let devices: [Device]; let imageAfter: Dc192Image; let devicesAfter: [Device]; let liveChannel: Int }
 
     @Published var enabled: Bool { didSet { UserDefaults.standard.set(enabled, forKey: "mcpEnabled"); update() } }
     @Published var live: Bool { didSet { UserDefaults.standard.set(live, forKey: "mcpLive") } }
@@ -259,7 +260,7 @@ final class McpAccess: ObservableObject, McpHost {
         let before = (s.image, s.devices)
         if let image { s.image = image }
         if let devices { s.devices = devices }
-        changes.append(Change(what: what, image: before.0, devices: before.1, imageAfter: s.image, devicesAfter: s.devices))
+        changes.append(Change(what: what, image: before.0, devices: before.1, imageAfter: s.image, devicesAfter: s.devices, liveChannel: UserDefaults.standard.integer(forKey: "midiChannel")))
         if changes.count > 50 { changes.removeFirst() }
         note(what)
     }
@@ -278,6 +279,7 @@ final class McpAccess: ObservableObject, McpHost {
         }
         changes.removeLast()
         s.image = c.image
+        if c.what == McpAccess.bridgeImageLoaded { UserDefaults.standard.set(max(c.liveChannel, 1), forKey: "midiChannel") }
         if s.devices != c.devices { s.devices = c.devices }
         note("Zurückgenommen: \(c.what)")
         return c.what
@@ -287,7 +289,7 @@ final class McpAccess: ObservableObject, McpHost {
         let b = try idle().bridge
         guard try await b.status().image_valid else { throw McpToolError("The bridge has no stored image yet. The user has to read the console first") }
         guard let img = Dc192Image(bytes: try await b.getImage()), img.looksValid else { throw McpToolError("The image in the bridge is incomplete") }
-        try commit("Abbild aus der Bridge geladen", image: img, devices: nil)
+        try commit(McpAccess.bridgeImageLoaded, image: img, devices: nil)
         UserDefaults.standard.set(img.midiChannel, forKey: "midiChannel")
         return "Loaded: \(img.recordedSceneCount) recorded scenes, MIDI channel \(img.midiChannel)"
     }

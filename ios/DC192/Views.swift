@@ -1085,6 +1085,10 @@ struct HelpView: View {
                 Text("Auf der Seite „Pult“ stehen MIDI-Kanal, Wirkung von FADE TIME und die Joystick-Zuordnung. Sie gelten am Pult erst nach „An Pult senden“. Nach dem Lesen und Senden übernimmt die Live-Seite den MIDI-Kanal des Pults.")
                 Text("„Letztes Abbild aus der Bridge“ lädt, was zuletzt gelesen oder gesendet wurde, ohne das Pult in den Lesemodus zu bringen.")
             }
+            Section("KI-Zugriff") {
+                Text("Ein KI-Programm auf deinem Computer kann hier Szenen erstellen, wenn es MCP über HTTP unterstützt. Einrichten: „Pult“ → „KI-Zugriff“ einschalten und Adresse und Schlüssel im KI-Programm eintragen. iPad und Computer müssen im selben WLAN sein, und diese App muss geöffnet bleiben.")
+                Text("Die KI ändert nur den Stand in dieser App, und du kannst jede Änderung zurücknehmen. Das Senden an das Pult bestätigst du immer selbst. Was die KI liest (Geräte, Szenen, Einstellungen), geht an den Anbieter deines KI-Programms.")
+            }
             Section("Bridge-Firmware") {
                 Text("Die App bringt die passende Bridge-Firmware mit. Auf der Seite „Bridge“ unter „Firmware“ siehst du, welche Version in der Bridge läuft, und spielst die neue per WLAN (etwa 20 Sekunden) oder Bluetooth (2 bis 4 Minuten) auf. Danach startet die Bridge neu und die App verbindet sich wieder; die Einstellungen bleiben erhalten.")
                 Text("Bricht die Übertragung ab, läuft die bisherige Firmware weiter. Firmware vor 3.3 kann sich noch nicht selbst aktualisieren: einmal per USB-Kabel am PC flashen (Anleitung in der Hilfe der Windows-App).")
