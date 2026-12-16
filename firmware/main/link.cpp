@@ -30,6 +30,22 @@ volatile uint16_t g_txPos = 0;
 static volatile bool g_txAbort = false;
 static uint32_t g_txGapMs = 50;
 
+#if DC192_KEEP_USB
+// Test build for a C3 that is plugged into a PC instead of the console (python build.py --usb c3): the pads stay with
+// USB, so esptool can always get in. Switched on again explicitly, because a software restart keeps these registers.
+static void releaseUsbPads() {
+  gpio_set_direction((gpio_num_t)PIN_DP, GPIO_MODE_DISABLE);
+  gpio_set_direction((gpio_num_t)PIN_DM, GPIO_MODE_DISABLE);
+  CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_DP_PULLUP);
+  SET_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
+  delayMs(50);
+  SET_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_DP_PULLUP);
+  CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
+  SET_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_USB_PAD_ENABLE);
+}
+static void pinsListen() { esp_rom_gpio_connect_in_signal(GPIO_MATRIX_CONST_ONE_INPUT, U1RXD_IN_IDX, false); }   // idle line
+static void pinsDrive() {}
+#else
 static void releaseUsbPads() {
   CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_USB_PAD_ENABLE);
   CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_DP_PULLUP);
@@ -63,6 +79,7 @@ static void pinsDrive() {
   esp_rom_gpio_connect_out_signal(PIN_DP, U1TXD_OUT_IDX, false, false);
   esp_rom_gpio_connect_out_signal(PIN_DM, U1TXD_OUT_IDX, true, false);
 }
+#endif
 
 void linkBegin(uint32_t baud) {
   imgBegin();

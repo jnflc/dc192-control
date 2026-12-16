@@ -7,3 +7,6 @@ idf_component_register(
                   esp_http_server esp_netif esp_partition esp_rom esp_timer esp_wifi lwip nvs_flash soc)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE FW_VERSION="${PROJECT_VER}")
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
+if(DC192_KEEP_USB)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE DC192_KEEP_USB=1)
+endif()

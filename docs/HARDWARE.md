@@ -183,4 +183,6 @@ mDNS: `<host>.local`, Dienst `_dc192._tcp`. Eigenes Netz: **DC192-Bridge**, Pass
 - HTTP-API, Befehle, Bluetooth-Dienste, Einstellungen, Pult-Abbild und Flash-Aufteilung sind wie bei 3.6.0. Der Bootloader ist weiter der von 3.6.0 (`firmware/boot/`), weil Updates per Funk ihn nicht austauschen.
 - **Rückfall:** Nach einem Update bestätigt sich die neue Firmware erst, wenn sie 15 s läuft und eine App sie erreicht hat, oder vor einem gewollten Neustart. Startet die Bridge vorher neu (Absturz, Strom weg), läuft wieder die vorige Firmware.
 - Zurück auf 3.6.0: in der App `dc192-bridge-<board>-app.bin` aus Release v1.15.0 aufspielen.
-- Tests ohne Hardware: `firmware/test/run_host_tests.py` und `firmware/test/emulator.py` (QEMU; ohne WLAN, Bluetooth und Pult-Timing). Auf echter Hardware ist 4.0.0 noch nicht geprüft.
+- Tests ohne Hardware: `firmware/test/run_host_tests.py` und `firmware/test/emulator.py` (QEMU; ohne WLAN, Bluetooth und Pult-Timing).
+- Test an einer echten Bridge über WLAN: `firmware/test/bridge.py <IP>` (nicht am Pult, der Test sendet). Läuft mit 3.6.0 und 4.0.0. Damit ein C3 am PC per USB erreichbar bleibt, gibt es `python build.py --usb c3`; die normale Firmware belegt den USB-Anschluss für RS-485.
+- Auf einem C3 geprüft (2026-12-16): WLAN, HTTP-API, Live-Modus, Updates in beide Richtungen, Rückfall, eigenes Netz ohne Heimnetz. Noch nicht geprüft: Bluetooth-Verbindung und BLE-MIDI, Lesen und Senden am Pult, echtes S3-Board.

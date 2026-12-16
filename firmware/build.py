@@ -2,6 +2,7 @@
 """Builds the bridge firmware for both boards and writes the files the apps and the releases use.
 
     python build.py [c3] [s3]
+    python build.py --usb c3        test build that leaves the USB pads to the PC, only to build/c3-usb/ (not for the console)
 
 Run it in a terminal prepared by ESP-IDF v6.0.x (export.sh / export.ps1). Result in out/:
     dc192-bridge-<board>-app.bin      update over WLAN or Bluetooth
@@ -18,10 +19,11 @@ CHIPS = {"c3": "esp32c3", "s3": "esp32s3"}
 SLOT = {"c3": 0x1E0000, "s3": 0x640000}
 
 
-def build(board):
-    out = HERE / "build" / board
+def build(board, usb=False):
+    out = HERE / "build" / (board + "-usb" * usb)
     idf = [sys.executable, str(pathlib.Path(os.environ["IDF_PATH"]) / "tools" / "idf.py")]
-    subprocess.run(idf + ["-B", str(out), "-D", f"SDKCONFIG={(out / 'sdkconfig').as_posix()}", "-D", f"IDF_TARGET={CHIPS[board]}", "build"],
+    subprocess.run(idf + ["-B", str(out), "-D", f"SDKCONFIG={(out / 'sdkconfig').as_posix()}", "-D", f"IDF_TARGET={CHIPS[board]}",
+                          "-D", f"DC192_KEEP_USB={int(usb)}", "build"],
                    cwd=HERE, check=True)
     app = (out / "dc192-bridge.bin").read_bytes()
     parts = (out / "partition_table" / "partition-table.bin").read_bytes()
@@ -33,6 +35,9 @@ def build(board):
         sys.exit(f"{board}: the partition table differs from the released one; an update would lose settings or not start")
     if len(app) > SLOT[board]:
         sys.exit(f"{board}: the app does not fit into its slot")
+    if usb:
+        print(f"{board}: {tag} {out / 'dc192-bridge.bin'}")
+        return
 
     # Not the bootloader of this build: bridges updated over the air keep theirs, so there is only this one to support.
     boot = (HERE / "boot" / f"bootloader-{board}.bin").read_bytes()
@@ -53,8 +58,9 @@ def build(board):
 
 
 if __name__ == "__main__":
-    boards = sys.argv[1:] or list(CHIPS)
+    usb = "--usb" in sys.argv
+    boards = [a for a in sys.argv[1:] if a != "--usb"] or list(CHIPS)
     if any(b not in CHIPS for b in boards) or "IDF_PATH" not in os.environ:
         sys.exit(__doc__)
     for b in boards:
-        build(b)
+        build(b, usb)

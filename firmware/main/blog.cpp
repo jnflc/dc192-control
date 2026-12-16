@@ -2,6 +2,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <esp_attr.h>
+#include <esp_rom_crc.h>
 #include <esp_system.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,20 +15,23 @@ static uint32_t g_total = 0;               // lines written since the start; lin
 static SemaphoreHandle_t g_mtx = nullptr;
 
 // The last lines also stay in RTC memory, which survives every restart except a power cut: after a crash or a
-// watchdog restart the new log starts with them.
+// watchdog restart the new log starts with them. Another firmware version has this memory in another place, so after an
+// update lines can be overwritten: each has a checksum. 3.6.0 used the magic number DC192106 and had none.
 static const int KEEP = 16;
-static const uint32_t KEEP_MAGIC = 0xDC192106;
+static const uint32_t KEEP_MAGIC = 0xDC192107;
 static RTC_NOINIT_ATTR char g_keep[KEEP][LEN];
-static RTC_NOINIT_ATTR uint32_t g_keepMagic, g_keepNext;
+static RTC_NOINIT_ATTR uint32_t g_keepCrc[KEEP], g_keepMagic, g_keepNext;
+
+static uint32_t lineCrc(const char* l) { return esp_rom_crc32_le(0, (const uint8_t*)l, LEN); }
 
 void blogBegin() {
   if (g_mtx) return;
   g_mtx = xSemaphoreCreateMutex();
   if (esp_reset_reason() != ESP_RST_POWERON && g_keepMagic == KEEP_MAGIC && g_keepNext < (uint32_t)KEEP) {
     for (int i = 0; i < KEEP; i++) {
-      char* l = g_keep[(g_keepNext + i) % KEEP];
-      l[LEN - 1] = 0;
-      if (!l[0]) continue;
+      const int at = (g_keepNext + i) % KEEP;
+      const char* l = g_keep[at];
+      if (!l[0] || l[LEN - 1] || g_keepCrc[at] != lineCrc(l)) continue;
       snprintf(g_lines[g_total++ % LINES], LEN, "(vorher) %.*s", LEN - 10, l);
       g_count++;
     }
@@ -39,7 +43,7 @@ void blogBegin() {
 
 void blog(const char* fmt, ...) {
   if (!g_mtx) blogBegin();
-  char msg[LEN];
+  char msg[LEN] = {};
   uint32_t ms = millis();
   int n = snprintf(msg, sizeof(msg), "%5lu.%03lu ", (unsigned long)(ms / 1000), (unsigned long)(ms % 1000));
   va_list ap;
@@ -50,6 +54,7 @@ void blog(const char* fmt, ...) {
   memcpy(g_lines[g_total++ % LINES], msg, LEN);
   if (g_count < LINES) g_count++;
   memcpy(g_keep[g_keepNext], msg, LEN);
+  g_keepCrc[g_keepNext] = lineCrc(msg);
   g_keepNext = (g_keepNext + 1) % KEEP;
   xSemaphoreGive(g_mtx);
 }

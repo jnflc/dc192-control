@@ -148,6 +148,7 @@ static void onWifi(void*, esp_event_base_t, int32_t id, void* data) {
     case WIFI_EVENT_STA_DISCONNECTED: {
       const int r = ((wifi_event_sta_disconnected_t*)data)->reason;
       g_gotIp = false;
+      if (r == WIFI_REASON_STA_LEAVING) break;       // retry() ends the attempt before; the app must see why that one failed
       if (r != g_reason) blog("WLAN: getrennt - %s (Grund %d)", reasonText(r).c_str(), r);
       g_reason = r;
       if (r == WIFI_REASON_ASSOC_LEAVE) break;       // on purpose
@@ -295,8 +296,9 @@ static bool scanAll(std::vector<wifi_ap_record_t>& found) {
   if (m == WIFI_MODE_AP) esp_wifi_set_mode(WIFI_MODE_APSTA);   // the access point alone cannot search
   wifi_scan_config_t c = {};
   c.scan_type = WIFI_SCAN_TYPE_ACTIVE;
-  c.scan_time.active.min = 100;
-  c.scan_time.active.max = 300;
+  // Half of what 3.6.0 asked for: with Bluetooth on, the driver now takes twice as long, and the apps wait 15 s at most.
+  c.scan_time.active.min = 50;
+  c.scan_time.active.max = 150;
   if (esp_wifi_scan_start(&c, true) != ESP_OK) return false;
   uint16_t n = 0;
   esp_wifi_scan_get_ap_num(&n);
