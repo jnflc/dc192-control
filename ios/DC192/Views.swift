@@ -38,12 +38,14 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @SceneStorage("section") private var selection: AppSection = .scenes
     @State private var consolePath: [ConsoleRoute] = []
+    @State private var scenesPath: [SceneRoute] = []
+    @State private var chasesPath: [Int] = []
 
     var body: some View {
         TabView(selection: $selection) {
             Tab(AppSection.devices.rawValue, systemImage: AppSection.devices.icon, value: .devices) { NavigationStack { DevicesView() } }
-            Tab(AppSection.scenes.rawValue, systemImage: AppSection.scenes.icon, value: .scenes) { NavigationStack { ScenesView() } }
-            Tab(AppSection.chases.rawValue, systemImage: AppSection.chases.icon, value: .chases) { NavigationStack { ChasesView() } }
+            Tab(AppSection.scenes.rawValue, systemImage: AppSection.scenes.icon, value: .scenes) { NavigationStack(path: $scenesPath) { ScenesView() } }
+            Tab(AppSection.chases.rawValue, systemImage: AppSection.chases.icon, value: .chases) { NavigationStack(path: $chasesPath) { ChasesView() } }
             Tab(AppSection.control.rawValue, systemImage: AppSection.control.icon, value: .control) { NavigationStack { ControlView() } }
             Tab(AppSection.console.rawValue, systemImage: AppSection.console.icon, value: .console) { NavigationStack(path: $consolePath) { ConsoleView() } }
         }
@@ -54,6 +56,7 @@ struct ContentView: View {
         .alert("DC-192", isPresented: Binding(get: { state.message != nil }, set: { if !$0 { state.message = nil } })) {
             Button("OK", role: .cancel) { state.message = nil }
         } message: { Text(state.message ?? "") }
+        .overlay(alignment: .bottom) { NoticeBar().animation(.default, value: state.notice) }
         .background { ConsoleDialogs() }
         .task { await state.autoConnect() }
         .onAppear {
@@ -67,6 +70,12 @@ struct ContentView: View {
             guard open else { return }
             state.openConnection = false
             show(.connection)
+        }
+        .onChange(of: state.openScene) { _, open in
+            guard open else { return }
+            state.openScene = false
+            scenesPath = []
+            selection = .scenes
         }
         .onChange(of: scenePhase) { _, phase in
             access.setActive(phase != .background)
@@ -86,6 +95,9 @@ struct ContentView: View {
         if ProcessInfo.processInfo.environment["DC192_UNSENT"] != nil { state.markSynced([UInt8](repeating: 0, count: 65536)) }
         switch ProcessInfo.processInfo.environment["DC192_PAGE"] {
         case "devices": selection = .devices
+        case "overview", "select": selection = .scenes; scenesPath = [.overview]
+        case "chase": selection = .chases; chasesPath = [0]
+        case "cleared": selection = .scenes; state.clearScenes([0, 1])
         case "scenes": selection = .scenes
         case "chases": selection = .chases
         case "live": selection = .control
@@ -103,11 +115,12 @@ struct ContentView: View {
 
 // MARK: - Scenes
 
+enum SceneRoute: Hashable { case overview }
+
 struct ScenesView: View {
     @EnvironmentObject var state: AppState
     @State private var editTarget: DeviceEditTarget?
     @State private var showFree = false
-    @State private var confirmZero = false
 
     var body: some View {
         ScrollView {
@@ -140,22 +153,26 @@ struct ScenesView: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("Szenen")
         .toolbar { ConsoleToolbar(state: state) }
-        .confirmationDialog("\(Dc192Image.sceneName(state.sceneIndex)): alle Kanäle auf 0?", isPresented: $confirmZero, titleVisibility: .visible) {
-            Button("Alle auf 0", role: .destructive) { state.image.clearScene(state.sceneIndex) }
-        }
+        .navigationDestination(for: SceneRoute.self) { _ in SceneOverview() }
         .sheet(item: $editTarget) { t in DeviceEditor(draft: t.device, isNew: t.isNew).environmentObject(state) }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Picker("Bank", selection: $state.bank) {
-                ForEach(0..<Dc192Image.banks, id: \.self) { b in Text("Bank \(b + 1) · \(bankSummary(b))").tag(b) }
+            HStack(spacing: 10) {
+                Picker("Bank", selection: $state.bank) {
+                    ForEach(0..<Dc192Image.banks, id: \.self) { b in Text("Bank \(b + 1) · \(bankSummary(b))").tag(b) }
+                }
+                .pickerStyle(.menu)
+                .buttonStyle(.bordered)
+                .fixedSize()
+                NavigationLink(value: SceneRoute.overview) { Label("Alle Szenen", systemImage: "square.grid.3x3") }
+                    .buttonStyle(.bordered)
             }
-            .pickerStyle(.menu)
-            .buttonStyle(.bordered)
-            .fixedSize()
             HStack(spacing: 6) {
-                ForEach(0..<Dc192Image.scenesPerBank, id: \.self) { sceneButton($0) }
+                ForEach(0..<Dc192Image.scenesPerBank, id: \.self) { s in
+                    SceneTile(index: Dc192Image.sceneIndex(bank: state.bank, scene: s), selected: state.scene == s) { state.scene = s }
+                }
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { allColor; sceneActions }
@@ -177,57 +194,15 @@ struct ScenesView: View {
     }
 
     @ViewBuilder private var sceneActions: some View {
-        Button("Kopieren") { state.clipboard = state.image.scene(state.sceneIndex) }.buttonStyle(.bordered)
-        Button("Einfügen") { if let c = state.clipboard { state.image.setScene(state.sceneIndex, c) } }
-            .buttonStyle(.bordered).disabled(state.clipboard == nil)
-        Button("Alle auf 0", role: .destructive) { confirmZero = true }.buttonStyle(.bordered)
-    }
-
-    /// Number and colours of a scene, so that it can be found without opening it.
-    private func sceneButton(_ s: Int) -> some View {
-        let index = Dc192Image.sceneIndex(bank: state.bank, scene: s)
-        let recorded = state.image.isRecorded(index)
-        let selected = state.scene == s
-        return Button { state.scene = s } label: {
-            VStack(spacing: 5) {
-                Text("\(s + 1)").font(.headline)
-                Group {
-                    if recorded {
-                        HStack(spacing: 2) {
-                            ForEach(Array(preview(index).enumerated()), id: \.offset) { _, c in
-                                RoundedRectangle(cornerRadius: 3).fill(c)
-                                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.5), lineWidth: 0.5))
-                            }
-                        }
-                    } else {
-                        Text("leer").font(.caption2).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(height: 12)
-            }
-            .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .background(selected ? Color.accentColor.opacity(0.22) : Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 12))
-            .overlay { if selected { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 2) } }
-            .contentShape(Rectangle())
+        let recorded = state.image.isRecorded(state.sceneIndex)
+        Button("Kopieren") {
+            state.copyScenes([state.sceneIndex])
+            state.notice = Notice(text: "\(Dc192Image.sceneName(state.sceneIndex)) kopiert. Wähle eine andere Szene und tippe auf „Einfügen“.", canUndo: false)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Szene \(s + 1)" + (recorded ? "" : ", leer"))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    /// Colours of the first few light segments, darkened by their dimmer.
-    private func preview(_ index: Int) -> [Color] {
-        let scene = state.image.scene(index)
-        var out: [Color] = []
-        for d in state.colorDevices.sorted(by: { $0.address < $1.address }) {
-            let dim = FixtureProfile.dimmer(scene, base: d.base, roles: d.roles)
-            for seg in FixtureProfile.segments(d.roles) where out.count < 4 {
-                let c = FixtureProfile.color(scene, base: d.base, roles: d.roles, segment: seg)
-                out.append(Color(red: c.r * dim, green: c.g * dim, blue: c.b * dim))
-            }
-        }
-        return out
+        .buttonStyle(.bordered).disabled(!recorded)
+        Button(state.clipboard.count > 1 ? "\(state.clipboard.count) einfügen" : "Einfügen") { state.pasteScenes(at: state.sceneIndex) }
+            .buttonStyle(.bordered).disabled(state.clipboard.isEmpty)
+        Button("Leeren", role: .destructive) { state.clearScenes([state.sceneIndex]) }.buttonStyle(.bordered).disabled(!recorded)
     }
 
     @ViewBuilder private var allColor: some View {
@@ -387,7 +362,7 @@ struct ControlView: View {
             }
             LiveLink.close()
         }
-        .toolbar { ConsoleToolbar(state: state) }
+        .toolbar { ConsoleToolbar(state: state, undo: false) }
     }
 
     private func send(_ note: Int) { state.sendNote(note, channel: channel, midi: midi, destination: destination) }
@@ -416,19 +391,21 @@ struct ChasesView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             ForEach(0..<Dc192Image.chases, id: \.self) { c in
-                let n = state.image.chaseSteps(c).count
-                NavigationLink {
-                    ChaseEditorView(chase: c)
-                } label: {
-                    HStack {
-                        Text("Chase \(c + 1)").bold()
-                        Spacer()
-                        Text(n == 0 ? "leer" : n == 1 ? "1 Step" : "\(n) Steps").foregroundStyle(.secondary)
+                let steps = state.image.chaseSteps(c)
+                NavigationLink(value: c) {
+                    HStack(spacing: 12) {
+                        Text("Chase \(c + 1)").bold().frame(width: 84, alignment: .leading)
+                        // the first steps, one colour each
+                        ColorChips(colors: steps.prefix(12).map { state.previewColors($0, limit: 1).first ?? .clear })
+                            .frame(width: CGFloat(min(steps.count, 12)) * 14, height: 14)
+                        Spacer(minLength: 0)
+                        Text(state.chaseSummary(c)).foregroundStyle(.secondary)
                     }
                 }
             }
         }
         .navigationTitle("Chases")
+        .navigationDestination(for: Int.self) { ChaseEditorView(chase: $0) }
         .toolbar { ConsoleToolbar(state: state) }
     }
 }
@@ -437,49 +414,25 @@ struct ChaseEditorView: View {
     @EnvironmentObject var state: AppState
     let chase: Int
     @State private var bank = 0
-    @State private var scene = 0
-    @State private var confirmClear = false
     @State private var editMode = EditMode.inactive
 
     private var steps: [Int] { state.image.chaseSteps(chase) }
+    private var bankScenes: [Int] { (0..<Dc192Image.scenesPerBank).map { Dc192Image.sceneIndex(bank: bank, scene: $0) } }
 
-    private func save(_ s: [Int]) { state.image.setChaseSteps(chase, s) }
-
-    private func add(_ scenes: [Int]) {
-        var s = steps
-        let room = Dc192Image.maxChaseSteps - s.count
-        guard room > 0 else { state.message = "Ein Chase hat höchstens 240 Steps."; return }
-        s.append(contentsOf: scenes.prefix(room))
-        save(s)
-        if scenes.count > room { state.message = "Nur \(room) Steps eingefügt: Ein Chase hat höchstens 240 Steps." }
-    }
-
-    private var addStepButton: some View {
-        Button("Step hinzufügen") { add([Dc192Image.sceneIndex(bank: bank, scene: scene)]) }
-            .mainAction()
-    }
-
-    private var addBankButton: some View {
-        Button("Ganze Bank \(bank + 1) hinzufügen") {
-            add((0..<Dc192Image.scenesPerBank).map { Dc192Image.sceneIndex(bank: bank, scene: $0) })
-        }
-        .buttonStyle(.bordered)
-    }
+    private func save(_ s: [Int]) { state.newUndoStep(); state.image.setChaseSteps(chase, s) }
 
     var body: some View {
         List {
-            Section("Step hinzufügen") {
+            Section("Szene antippen, um sie anzuhängen") {
                 Picker("Bank", selection: $bank) {
                     ForEach(0..<Dc192Image.banks, id: \.self) { Text("Bank \($0 + 1)").tag($0) }
                 }
-                Picker("Szene", selection: $scene) {
-                    ForEach(0..<Dc192Image.scenesPerBank, id: \.self) { Text("Szene \($0 + 1)").tag($0) }
+                HStack(spacing: 6) {
+                    ForEach(bankScenes, id: \.self) { s in
+                        SceneTile(index: s, background: Color(uiColor: .tertiarySystemFill)) { state.addToChase(chase, [s]) }
+                    }
                 }
-                .pickerStyle(.segmented)
-                ViewThatFits(in: .horizontal) {
-                    HStack { addStepButton; addBankButton }
-                    VStack(alignment: .leading) { addStepButton; addBankButton }
-                }
+                Button("Alle 8 Szenen der Bank \(bank + 1) anhängen") { state.addToChase(chase, bankScenes) }
             }
             Section {
                 if steps.isEmpty {
@@ -490,8 +443,14 @@ struct ChaseEditorView: View {
                         Text("\(i + 1).").foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
                         Text(Dc192Image.sceneName(s))
                         Spacer()
-                        if !state.image.isRecorded(s) {
+                        if state.image.isRecorded(s) {
+                            ColorChips(colors: state.previewColors(s)).frame(width: 60, height: 14)
+                        } else {
                             Text("Szene leer").italic().foregroundStyle(.secondary)
+                        }
+                        if !editMode.isEditing {
+                            Button("Szene bearbeiten", systemImage: "pencil") { state.show(scene: s); state.openScene = true }
+                                .labelStyle(.iconOnly).buttonStyle(.borderless).frame(minWidth: 44)
                         }
                     }
                 }
@@ -511,17 +470,18 @@ struct ChaseEditorView: View {
                 }
             }
             if !steps.isEmpty {
-                Section { Button("Chase leeren", role: .destructive) { confirmClear = true } }
+                Section { Button("Chase leeren", role: .destructive) { clear() } } footer: { Text("Die Szenen selbst bleiben erhalten.") }
             }
         }
         .navigationTitle("Chase \(chase + 1)")
         .environment(\.editMode, $editMode)
         .toolbar { ConsoleToolbar(state: state) }
-        .confirmationDialog("Chase \(chase + 1) leeren?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Alle \(steps.count) Steps entfernen", role: .destructive) { save([]) }
-        } message: {
-            Text("Die Szenen selbst bleiben erhalten.")
-        }
+    }
+
+    private func clear() {
+        save([])
+        editMode = .inactive
+        state.notice = Notice(text: "Chase \(chase + 1) geleert.", canUndo: true)
     }
 }
 
@@ -588,7 +548,7 @@ struct ConnectionView: View {
         }
         .keyboardDoneButton()
         .navigationTitle("Bridge")
-        .toolbar { ConsoleToolbar(state: state) }
+        .toolbar { ConsoleToolbar(state: state, undo: false) }
         .onAppear { if state.mode == .wifi { browser.start() } }
         .onDisappear { browser.stop(); state.ble.stopScan() }
         .onChange(of: state.mode) { _, m in
@@ -1008,7 +968,11 @@ struct HelpView: View {
                 Text("Mehrteilige Geräte wie eine Multibar (ein DMX-Anschluss, mehrere Scheinwerfer, gemeinsamer Speed-Regler): „Mehrteiliges Gerät hinzufügen“ legt jedes Teil als eigenes Gerät an und die gemeinsamen Kanäle als Gerät „Steuerung“, alle in einer Gruppe. In den Szenen stehen sie zusammen in einer Karte. Über „Gruppe“ im Gerät fasst du auch vorhandene Geräte zusammen.")
             }
             Section("Szenen") {
-                Text("30 Bänke × 8 Szenen mit je 192 DMX-Kanälen. Unter jeder Nummer siehst du die Farben der Szene oder „leer“. Ein orangefarbener Punkt an „Übertragen“ heißt: Du hast Änderungen, die noch nicht am Pult sind. Die App speichert automatisch; jede gelesene Sicherung liegt in der Dateien-App unter „DC-192“.")
+                Text("30 Bänke × 8 Szenen mit je 192 DMX-Kanälen. Unter jeder Nummer siehst du die Farben der Szene oder „leer“. „Leeren“ macht die ganze Szene wieder leer. Ein orangefarbener Punkt an „Übertragen“ heißt: Du hast Änderungen, die noch nicht am Pult sind. Die App speichert automatisch; jede gelesene Sicherung liegt in der Dateien-App unter „DC-192“.")
+            }
+            Section("Mehrere Szenen auf einmal") {
+                Text("„Alle Szenen“ zeigt alle 30 Bänke untereinander. Antippen öffnet eine Szene. Mit „Auswählen“ markierst du einzelne Szenen oder ganze Bänke und leerst oder kopierst sie zusammen oder hängst sie an einen Chase an. Nach dem Kopieren tippst du auf die Szene, ab der eingefügt werden soll.")
+                Text("Der Pfeil oben links nimmt die letzten Änderungen an Szenen, Chases, Geräten und Pult-Einstellungen zurück, bis die App beendet wird.")
             }
             Section("Pult-Einstellungen") {
                 Text("Auf der Seite „Pult“ stehen MIDI-Kanal, Wirkung von FADE TIME und die Joystick-Zuordnung. Sie gelten am Pult erst nach „An Pult senden“. Nach dem Lesen und Senden übernimmt die Live-Seite den MIDI-Kanal des Pults.")
@@ -1028,6 +992,6 @@ struct HelpView: View {
             }
         }
         .navigationTitle("Hilfe")
-        .toolbar { ConsoleToolbar(state: state) }
+        .toolbar { ConsoleToolbar(state: state, undo: false) }
     }
 }

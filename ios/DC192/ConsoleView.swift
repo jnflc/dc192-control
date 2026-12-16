@@ -6,8 +6,20 @@ import UniformTypeIdentifiers
 /// The only button in the top right corner, the same on every page. Everything that concerns just one page is on that page.
 struct ConsoleToolbar: ToolbarContent {
     @ObservedObject var state: AppState
+    /// On pages that edit scenes, chases, devices or settings.
+    var undo = true
 
     var body: some ToolbarContent {
+        if undo {
+            ToolbarItemGroup(placement: .topBarLeading) {
+                Button("Rückgängig", systemImage: "arrow.uturn.backward") { state.undo() }
+                    .disabled(!state.canUndo).keyboardShortcut("z")
+                if state.canRedo {
+                    Button("Wiederholen", systemImage: "arrow.uturn.forward") { state.redo() }
+                        .keyboardShortcut("z", modifiers: [.command, .shift])
+                }
+            }
+        }
         ToolbarItem(placement: .primaryAction) {
             Menu {
                 Section(state.syncState.text) {

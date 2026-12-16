@@ -17,10 +17,12 @@ final class AppState: ObservableObject {
     @Published var reconnecting = false
     private var reconnectTask: Task<Void, Never>?
     private var watchTask: Task<Void, Never>?
-    @Published var image: Dc192Image { didSet { scheduleSave() } }
+    @Published var image: Dc192Image { didSet { scheduleSave(); record(oldValue, devices) } }
     @Published var bank = 0
     @Published var scene = 0
-    @Published var clipboard: [UInt8]?
+    /// Copied scenes in order; nil stands for an empty one.
+    @Published var clipboard: [[UInt8]?] = []
+    @Published var notice: Notice?
     @Published var host: String { didSet { UserDefaults.standard.set(host, forKey: "host") } }
     @Published var status: BridgeStatus?
     @Published var statusError: String?
@@ -35,7 +37,7 @@ final class AppState: ObservableObject {
         if appLog.count > 300 { appLog.removeFirst(appLog.count - 300) }
     }
     /// Devices (name, DMX start address, channel layout), stored in the app only.
-    @Published var devices: [Device] { didSet { Device.save(devices) } }
+    @Published var devices: [Device] { didSet { Device.save(devices); record(image, oldValue) } }
 
     var colorDevices: [Device] { devices.filter { FixtureProfile.hasColor($0.roles) } }
 
@@ -89,6 +91,51 @@ final class AppState: ObservableObject {
         return (0..<Dc192Image.channels).filter { !used.contains($0) }
     }
 
+    // MARK: undo
+
+    /// State before an edit, with the scene that was open.
+    private struct Step { let image: Dc192Image, devices: [Device], bank: Int, scene: Int }
+    @Published private var undoSteps: [Step] = []
+    @Published private var redoSteps: [Step] = []
+    private var lastEdit = Date.distantPast
+    private var restoring = false
+    var canUndo: Bool { !undoSteps.isEmpty }
+    var canRedo: Bool { !redoSteps.isEmpty }
+
+    /// The next edit becomes a step of its own, however quickly it follows the last one.
+    func newUndoStep() { lastEdit = .distantPast }
+
+    /// Edits in quick succession (dragging a slider) are one step.
+    private func record(_ image: Dc192Image, _ devices: [Device]) {
+        if restoring || (image == self.image && devices == self.devices) { return }
+        defer { lastEdit = Date() }
+        if Date().timeIntervalSince(lastEdit) < 1 { return }
+        undoSteps.append(Step(image: image, devices: devices, bank: bank, scene: scene))
+        if undoSteps.count > 50 { undoSteps.removeFirst() }
+        if !redoSteps.isEmpty { redoSteps = [] }
+    }
+
+    func undo() { restore(from: \.undoSteps, to: \.redoSteps) }
+    func redo() { restore(from: \.redoSteps, to: \.undoSteps) }
+
+    private func restore(from: ReferenceWritableKeyPath<AppState, [Step]>, to: ReferenceWritableKeyPath<AppState, [Step]>) {
+        guard !transferRunning, let step = self[keyPath: from].popLast() else { return }
+        self[keyPath: to].append(Step(image: image, devices: devices, bank: step.bank, scene: step.scene))
+        restoring = true
+        if image != step.image { image = step.image }
+        if devices != step.devices { devices = step.devices }
+        restoring = false
+        bank = step.bank
+        scene = step.scene
+        newUndoStep()
+        notice = nil
+    }
+
+    func show(scene index: Int) {
+        bank = index / Dc192Image.scenesPerBank
+        scene = index % Dc192Image.scenesPerBank
+    }
+
     // console menu (shown on every page, dialogs live in ContentView)
     @Published var importingFile = false
     @Published var exportingFile = false
@@ -97,6 +144,8 @@ final class AppState: ObservableObject {
     @Published var confirmRead = false
     @Published var confirmReset = false
     @Published var noBridge = false
+    /// Asks ContentView to show the current scene.
+    @Published var openScene = false
     /// Asks ContentView to show the bridge page.
     @Published var openConnection = false
 
@@ -340,6 +389,7 @@ final class AppState: ObservableObject {
             message = "Nichts geändert, weil die Sicherung nicht gespeichert werden konnte: \(error.localizedDescription)"
             return
         }
+        newUndoStep()
         image = everything ? Dc192Image() : image.withoutScenesAndChases()
         if everything { devices = [] }
         bank = 0

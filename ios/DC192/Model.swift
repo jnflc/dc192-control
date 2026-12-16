@@ -142,6 +142,12 @@ struct Dc192Image: Equatable {
         writeMarkers(o)
     }
 
+    /// Makes the scene empty, as if it had never been recorded.
+    mutating func eraseScene(_ index: Int) {
+        let o = Dc192Image.offset(index)
+        for i in 0..<Dc192Image.blockSize { data[o + i] = 0xFF }
+    }
+
     private mutating func ensureRecorded(_ index: Int) {
         if isRecorded(index) { return }
         clearScene(index)

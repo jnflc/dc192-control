@@ -8,9 +8,10 @@ from demo_data import fill
 
 APP, OUT = sys.argv[1:3]
 BUNDLE, KEY = "de.dc192.control", secrets.token_hex(24)
-PAGES = ["scenes", "devices", "chases", "live", "console", "connection", "help", "send", "nobridge", "reset"]
-TARGETS = [("ipad11", ("iPad Pro 11", "iPad Air 11"), PAGES, "light"), ("ipad11-dark", ("iPad Pro 11", "iPad Air 11"), ["scenes", "console"], "dark"),
-           ("iphone", ("iPhone 17", "iPhone 16", "iPhone"), ["scenes", "devices", "live", "console", "send", "reset"], "light")]
+PAGES = ["scenes", "overview", "select", "chase", "devices", "chases", "live", "console", "connection", "help", "send", "nobridge", "reset", "cleared"]
+# "cleared" empties two scenes for good, so it comes last on each device
+TARGETS = [("ipad11-dark", ("iPad Pro 11", "iPad Air 11"), ["scenes", "select", "console"], "dark"), ("ipad11", ("iPad Pro 11", "iPad Air 11"), PAGES, "light"),
+           ("iphone", ("iPhone 17", "iPhone 16", "iPhone"), ["scenes", "overview", "select", "chase", "devices", "live", "console", "send", "reset", "cleared"], "light")]
 os.makedirs(OUT, exist_ok=True)
 
 

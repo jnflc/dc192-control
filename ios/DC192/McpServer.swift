@@ -258,6 +258,7 @@ final class McpAccess: ObservableObject, McpHost {
     func commit(_ what: String, image: Dc192Image?, devices: [Device]?) throws {
         let s = try idle()
         let before = (s.image, s.devices)
+        s.newUndoStep()
         if let image { s.image = image }
         if let devices { s.devices = devices }
         changes.append(Change(what: what, image: before.0, devices: before.1, imageAfter: s.image, devicesAfter: s.devices, liveChannel: UserDefaults.standard.integer(forKey: "midiChannel")))
@@ -278,6 +279,7 @@ final class McpAccess: ObservableObject, McpHost {
             throw McpToolError("The user has edited something since the last AI change; undoing would discard that as well. Ask the user, then use force")
         }
         changes.removeLast()
+        s.newUndoStep()
         s.image = c.image
         if c.what == McpAccess.bridgeImageLoaded { UserDefaults.standard.set(max(c.liveChannel, 1), forKey: "midiChannel") }
         if s.devices != c.devices { s.devices = c.devices }
