@@ -75,14 +75,29 @@ final class SelectionTests: XCTestCase {
 
     func testKeyboard() throws {
         try XCTSkipUnless(XCUIDevice.shared.supportsPointerInteraction, "iPad only")
+        continueAfterFailure = true   // one report about all keys
         drag(middle(tile(1, 2)), middle(tile(1, 4)))
         selected(3, "k1-selected")
-        app.typeKey(.escape, modifierFlags: [])
-        XCTAssert(app.buttons["Auswählen"].waitForExistence(timeout: 3))
-        drag(middle(tile(1, 2)), middle(tile(1, 4)))
         app.typeKey("c", modifierFlags: .command)
-        XCTAssert(app.staticTexts["Tippe auf die Szene, ab der die 3 Szenen eingefügt werden."].waitForExistence(timeout: 3))
+        XCTAssert(app.staticTexts["Tippe auf die Szene, ab der die 3 Szenen eingefügt werden."].waitForExistence(timeout: 3), "Cmd+C")
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssert(app.buttons["Auswählen"].waitForExistence(timeout: 3))
+        XCTAssert(app.buttons["Auswählen"].waitForExistence(timeout: 3), "Esc after copying")
+        if app.buttons["Abbrechen"].exists { app.buttons["Abbrechen"].tap() }
+        app.typeKey("v", modifierFlags: .command)
+        XCTAssert(app.buttons["Abbrechen"].waitForExistence(timeout: 3), "Cmd+V")
+        if app.buttons["Abbrechen"].exists { app.buttons["Abbrechen"].tap() }
+        app.typeKey("a", modifierFlags: .command)
+        XCTAssert(app.buttons["Fertig"].waitForExistence(timeout: 3), "Cmd+A")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssert(app.buttons["Auswählen"].waitForExistence(timeout: 3), "Esc while selecting")
+    }
+
+    /// As fast as possible: scrolling must never win against two fingers.
+    func testQuickDrags() {
+        for round in 1...6 {
+            drag(middle(tile(1, 1)), middle(tile(10, 8)))
+            selected(80, "q\(round)-quick")
+            app.buttons["Fertig"].tap()
+        }
     }
 }

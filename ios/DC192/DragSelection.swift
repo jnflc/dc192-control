@@ -35,6 +35,40 @@ struct DragSelection {
 /// Keys held during the last touch or click.
 final class HeldKeys { var flags: UIKeyModifierFlags = [] }
 
+/// Never recognizes anything itself: as soon as a second finger is down, it keeps the page from scrolling until all are up.
+/// Limiting the scroll gesture to one touch is not enough, it would simply go on with the first finger and win quick drags.
+final class SecondFingerGate: UIGestureRecognizer {
+    weak var scroll: UIScrollView?
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+        allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let pan = scroll?.panGestureRecognizer, numberOfTouches > 1, pan.state == .possible else { return }
+        pan.isEnabled = false
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish(event) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish(event) }
+
+    private func finish(_ event: UIEvent) {
+        let down = event.touches(for: self)?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
+        if !down { state = .failed }
+    }
+
+    // Also called when the selection has begun; switched on again, the scroll gesture ignores fingers that are already down.
+    override func reset() {
+        super.reset()
+        release()
+    }
+
+    func release() { scroll?.panGestureRecognizer.isEnabled = true }
+}
+
 /// Goes behind the content of a ScrollView and reports drags with two fingers, or with the button of a mouse or trackpad held.
 /// One finger and the scroll wheel still scroll.
 /// Near the upper or lower edge the page scrolls along.
@@ -52,6 +86,7 @@ struct SelectionDrag: UIViewRepresentable {
         v.moved = moved
         v.keys = keys
         v.pans.forEach { $0.isEnabled = enabled }
+        v.gate.isEnabled = enabled
     }
 
     static func dismantleUIView(_ v: Probe, coordinator: ()) { v.detach() }
@@ -62,6 +97,7 @@ struct SelectionDrag: UIViewRepresentable {
         var moved: ((CGPoint, CGSize) -> Void)?
         /// Two fingers; mouse or trackpad.
         let pans = [UIPanGestureRecognizer(), UIPanGestureRecognizer()]
+        let gate = SecondFingerGate(target: nil, action: nil)
         private weak var scroll: UIScrollView?
         private var link: CADisplayLink?
         /// Last position in the window: while the page scrolls, the fingers may rest.
@@ -92,11 +128,15 @@ struct SelectionDrag: UIViewRepresentable {
             found.panGestureRecognizer.maximumNumberOfTouches = 1
             found.panGestureRecognizer.allowedTouchTypes = [UITouch.TouchType.direct, .pencil].map { NSNumber(value: $0.rawValue) }
             pans.forEach(found.addGestureRecognizer)
+            gate.scroll = found
+            found.addGestureRecognizer(gate)
         }
 
         func detach() {
             stop()
             pans.forEach { scroll?.removeGestureRecognizer($0) }
+            gate.release()
+            scroll?.removeGestureRecognizer(gate)
             scroll = nil
         }
 

@@ -212,14 +212,11 @@ struct SceneOverview: View {
         .toolbar { ConsoleToolbar(state: state) }
     }
 
-    /// Same keys as in the Windows app, for an iPad with a keyboard.
+    /// Same keys as in the Windows app, for an iPad with a keyboard. The other keys are at the visible buttons.
     private var shortcuts: some View {
         Group {
             Button("Alle belegten auswählen") { placing = false; selecting = true; selection = Set(recorded) }.keyboardShortcut("a")
-            Button("Kopieren") { if !selection.isEmpty { copy(selection.sorted()) } }.keyboardShortcut("c")
             Button("Einfügen") { if !state.clipboard.isEmpty { finish(); placing = true } }.keyboardShortcut("v")
-            Button("Leeren") { if !selection.isEmpty { state.clearScenes(selection.sorted()); finish() } }.keyboardShortcut(.delete, modifiers: [])
-            Button("Auswahl beenden") { finish(); placing = false }.keyboardShortcut(.escape, modifiers: [])
         }
         .opacity(0)
         .accessibilityHidden(true)
@@ -277,13 +274,13 @@ struct SceneOverview: View {
             if placing {
                 Text(state.clipboard.count == 1 ? "Tippe auf die Szene, in die die Kopie soll." : "Tippe auf die Szene, ab der die \(state.clipboard.count) Szenen eingefügt werden.").bold()
                 Spacer(minLength: 0)
-                Button("Abbrechen") { placing = false }.buttonStyle(.bordered)
+                Button("Abbrechen") { placing = false }.buttonStyle(.bordered).keyboardShortcut(.escape, modifiers: [])
             } else if selecting {
                 Text(selection.isEmpty ? "Szenen oder ganze Bänke antippen" : "\(selection.count) ausgewählt")
                 Spacer(minLength: 0)
                 if selection.isEmpty { Button("Alle belegten") { selection = Set(recorded) }.buttonStyle(.bordered).disabled(recorded.isEmpty) }
                 else { Button("Keine") { selection = [] }.buttonStyle(.bordered) }
-                Button("Fertig") { finish() }.buttonStyle(.bordered)
+                Button("Fertig") { finish() }.buttonStyle(.bordered).keyboardShortcut(.escape, modifiers: [])
             } else {
                 Text(sizeClass == .regular ? "Antippen öffnet eine Szene. Mit zwei Fingern darüberstreichen wählt mehrere aus." : "Antippen öffnet, mit zwei Fingern streichen wählt aus.").foregroundStyle(.secondary)
                 Spacer(minLength: 0)
@@ -298,14 +295,14 @@ struct SceneOverview: View {
     private var actionBar: some View {
         let chosen = selection.sorted()
         return HStack(spacing: 10) {
-            Button("Kopieren") { copy(chosen) }.buttonStyle(.bordered)
+            Button("Kopieren") { copy(chosen) }.buttonStyle(.bordered).keyboardShortcut("c")
             Menu(sizeClass == .regular ? "Zu Chase hinzufügen" : "Zu Chase") {
                 ForEach(0..<Dc192Image.chases, id: \.self) { c in
                     Button("Chase \(c + 1) · \(state.chaseSummary(c))") { state.addToChase(c, chosen); finish() }
                 }
             }
             .buttonStyle(.bordered)
-            Button("Leeren", role: .destructive) { state.clearScenes(chosen); finish() }.buttonStyle(.bordered)
+            Button("Leeren", role: .destructive) { state.clearScenes(chosen); finish() }.buttonStyle(.bordered).keyboardShortcut(.delete, modifiers: [])
         }
         .controlSize(.large)
         .disabled(selection.isEmpty)

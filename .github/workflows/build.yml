@@ -85,7 +85,9 @@ jobs:
         working-directory: ios
         run: |
           for NAME in iPad iPhone; do
-            ID=$(xcrun simctl list devices available -j | NAME=$NAME python3 -c "import json,os,sys; print(next(d['udid'] for r,l in sorted(json.load(sys.stdin)['devices'].items(), reverse=True) if 'iOS' in r for d in l if d['name'].startswith(os.environ['NAME'])))")
+            [ $NAME = iPhone ] && MODEL="iPhone 17" || MODEL=iPad
+            ID=$(xcrun simctl list devices available -j | MODEL="$MODEL" python3 -c "import json,os,sys; print(next(d['udid'] for r,l in sorted(json.load(sys.stdin)['devices'].items(), reverse=True) if 'iOS' in r for d in l if d['name'].startswith(os.environ['MODEL'])))")
+            xcrun simctl boot "$ID" || true; xcrun simctl bootstatus "$ID"
             xcodebuild test -project DC192.xcodeproj -scheme DC192 -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
               -resultBundlePath ui-$NAME.xcresult > ui-$NAME.log 2>&1 || FAILED=1
             grep -E "error:|Test Case|TEST " ui-$NAME.log | sort -u
