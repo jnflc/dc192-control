@@ -133,22 +133,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: Tests without hardware
+        run: python3 firmware/test/run_host_tests.py
       - name: Build
-        working-directory: firmware
         run: |
-          pip install platformio esptool
-          pio run -e c3 -e s3
-          A0=~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin
-          mkdir -p out
-          for t in c3 s3; do
-            B=.pio/build/$t
-            python -m esptool --chip esp32$t merge_bin -o out/dc192-bridge-$t-merged.bin --flash_mode keep --flash_size keep               0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 $A0 0x10000 $B/firmware.bin
-            cp $B/firmware.bin out/dc192-bridge-$t-app.bin
-          done
-          ls -l out
+          set -o pipefail
+          docker run --rm -v "$PWD:/work" -w /work/firmware espressif/idf:v6.0.3 python build.py 2>&1 | tee build.log
+          ! grep -E "main/.*warning:" build.log
+          ls -l firmware/out
       - uses: actions/upload-artifact@v4
         with:
           name: dc192-bridge-firmware

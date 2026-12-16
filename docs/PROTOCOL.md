@@ -41,7 +41,7 @@ Ein kompletter Durchlauf umfasst 142 355 Zeichen, also rund 38 s reine Leitungsz
 3. Den Datenstrom senden. Während des Empfangs zeigt das Pult „reCe“, danach „101“.
 4. Pult aus- und wieder einschalten.
 
-Pausen zwischen den Paketen werden toleriert; getestet mit bis zu 200 ms. Die Bridge sendet mit 50 ms Pause.
+Pausen zwischen den Paketen werden toleriert; getestet mit bis zu 200 ms. Die Bridge sendet bis Firmware 3.6 mit 50 ms Pause, ab 4.0 ohne (am Pult noch nicht geprüft).
 
 ## 1a. Original-Zubehör: ULink-Kabel und USave (Analyse 2026-12-07)
 

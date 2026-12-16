@@ -1,0 +1,7 @@
+.pio/
+build/
+out/
+managed_components/
+sdkconfig
+sdkconfig.old
+__pycache__/

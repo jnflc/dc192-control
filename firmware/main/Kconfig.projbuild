@@ -1,0 +1,8 @@
+menu "DC-192 Bridge"
+    config DC192_EMULATOR
+        bool "Test build for the QEMU emulator"
+        default n
+        help
+            Replaces WLAN by the emulator's Ethernet card and leaves Bluetooth out. For tests without hardware only,
+            see test/emulator.py. Never ship such a build.
+endmenu

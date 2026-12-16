@@ -1,0 +1,9 @@
+# Added to sdkconfig.defaults for the QEMU test build, see emulator.py.
+CONFIG_DC192_EMULATOR=y
+CONFIG_ETH_USE_OPENETH=y
+CONFIG_BT_ENABLED=n
+CONFIG_MDNS_PREDEF_NETIF_ETH=y
+# crash reports on UART0
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+# QEMU does not emulate these
+CONFIG_ESP_SYSTEM_HW_STACK_GUARD=n

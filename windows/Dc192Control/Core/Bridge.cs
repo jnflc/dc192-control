@@ -112,6 +112,58 @@ public abstract class LineBridge : IBridge
         foreach (var l in lines) Dispatch(l);
     }
 
+    // Received bytes of a connection that carries binary blocks (Bluetooth): lines, and after "# IMGB <n>" n bytes of data.
+    private readonly List<byte> _line = new();
+    private byte[]? _block;
+    private int _blockAt;
+    private IProgress<double>? _blockProgress;
+
+    protected void OnBytes(byte[] data)
+    {
+        int i = 0;
+        while (i < data.Length)
+        {
+            if (_block is { } b && _blockAt < b.Length)
+            {
+                int n = Math.Min(b.Length - _blockAt, data.Length - i);
+                Array.Copy(data, i, b, _blockAt, n);
+                i += n;
+                _blockAt += n;
+                _blockProgress?.Report(_blockAt / (double)b.Length);
+                continue;
+            }
+            byte c = data[i++];
+            if (c != (byte)'\n') { _line.Add(c); continue; }
+            var line = Encoding.UTF8.GetString(_line.ToArray()).TrimEnd('\r');
+            _line.Clear();
+            if (line == $"# IMGB {Dc192Image.Size}") { _blockAt = 0; _block = new byte[Dc192Image.Size]; }
+            else Dispatch(line);
+        }
+    }
+
+    /// <summary>Whether the connection can carry binary blocks (see OnBytes); they need half the data of the hex lines.</summary>
+    protected virtual bool CanSendBlocks => false;
+    protected virtual Task WriteAsync(byte[] data, CancellationToken ct) => throw new NotSupportedException();
+
+    /// <summary>Largest binary block of the bridge, 0 = only hex lines (firmware before 4.0). Asked before each transfer
+    /// because the firmware may have been replaced in the meantime.</summary>
+    private async Task<int> BlockSizeAsync(CancellationToken ct)
+    {
+        if (!CanSendBlocks) return 0;
+        var r = await CommandAsync("BIN", l => l.StartsWith("# OK bin ") || l.StartsWith("# ERR unknown"), 3000, ct);
+        return r.StartsWith("# OK bin ") && int.TryParse(r[9..], out int n) && n >= 128 ? Math.Min(n, 2048) / 128 * 128 : 0;
+    }
+
+    private Task WriteBlockAsync(string command, int at, byte[] data, int n, CancellationToken ct)
+    {
+        var head = Encoding.ASCII.GetBytes($"{command} {at:X} {n}\n");
+        var all = new byte[head.Length + n];
+        head.CopyTo(all, 0);
+        Array.Copy(data, at, all, head.Length, n);
+        ct.ThrowIfCancellationRequested();
+        return WriteAsync(all, CancellationToken.None);   // a block is sent completely, the bridge would take what follows for the rest of it
+    }
+
     private void Dispatch(string line)
     {
         _collector?.Invoke(line);
@@ -164,6 +216,18 @@ public abstract class LineBridge : IBridge
 
     public Task<byte[]> GetImageAsync(IProgress<double>? progress = null, CancellationToken ct = default) => Locked(async () =>
     {
+        if (await BlockSizeAsync(ct) > 0)
+        {
+            _block = null;
+            _blockProgress = progress;
+            try
+            {
+                var r = await CommandAsync("GETB", l => l == "# IMG END" || l.StartsWith("# ERR"), 20000, ct);
+                ThrowIfErr(r);
+                return _block is { } b && _blockAt == b.Length ? b : throw new InvalidOperationException("Unvollständige Übertragung.");
+            }
+            finally { _block = null; _blockProgress = null; }
+        }
         var img = new byte[Dc192Image.Size];
         int count = 0;
         try
@@ -183,16 +247,17 @@ public abstract class LineBridge : IBridge
         return img;
     }, ct);
 
-    /// <summary>Uploads the image in 128-byte PUT lines, several in flight to hide the round-trip time.</summary>
+    /// <summary>Uploads the image in binary blocks or 128-byte PUT lines, several in flight to hide the round-trip time.</summary>
     public Task PutImageAsync(byte[] image, IProgress<double>? progress = null, CancellationToken ct = default) => Locked(async () =>
     {
-        const int window = 8;
+        int block = await BlockSizeAsync(ct), step = block > 0 ? block : 128, window = block > 0 ? 4 : 8;
         var pending = new Queue<Task<string>>();
-        for (int a = 0; a < Dc192Image.Size; a += 128)
+        for (int a = 0; a < Dc192Image.Size; a += step)
         {
             string addr = a.ToString("X4");
             pending.Enqueue(Expect(l => l == "# OK " + addr || l.StartsWith("# ERR"), 5000, "PUT", ct));
-            await WriteAsync($"PUT {addr} {Convert.ToHexString(image, a, 128)}\n", ct);
+            if (block > 0) await WriteBlockAsync("PUTB", a, image, Math.Min(step, Dc192Image.Size - a), ct);
+            else await WriteAsync($"PUT {addr} {Convert.ToHexString(image, a, 128)}\n", ct);
             if (pending.Count >= window) ThrowIfErr(await pending.Dequeue());
             if (a % 4096 == 0) progress?.Report(a / (double)Dc192Image.Size);
         }
@@ -256,7 +321,7 @@ public abstract class LineBridge : IBridge
         return WifiNetwork.ParseList(r[7..]);
     }, ct);
 
-    /// <summary>Lines in flight during a firmware update (Bluetooth has a smaller receive buffer).</summary>
+    /// <summary>Lines or blocks in flight during a firmware update (Bluetooth has a smaller receive buffer).</summary>
     protected virtual int OtaWindow => 8;
 
     private static void OtaCheck(string r)
@@ -267,11 +332,11 @@ public abstract class LineBridge : IBridge
 
     public Task UpdateFirmwareAsync(byte[] fw, IProgress<double>? progress = null, CancellationToken ct = default) => Locked(async () =>
     {
+        int block = await BlockSizeAsync(ct), chunk = block > 0 ? block : 512;
         var r = await CommandAsync($"OTA BEGIN {fw.Length}", l => l.StartsWith("# OK ota begin") || l.StartsWith("# ERR"), 15000, ct);
         if (r.StartsWith("# ERR") && !r.StartsWith("# ERR ota"))
             throw new InvalidOperationException("Die Firmware der Bridge kann sich noch nicht selbst aktualisieren (ab Version 3.3). Einmal unter „Bridge“ → „Neue Bridge per USB einrichten …“ installieren.");
         OtaCheck(r);
-        const int chunk = 512;
         var pending = new Queue<Task<string>>();
         try
         {
@@ -279,7 +344,9 @@ public abstract class LineBridge : IBridge
             {
                 string a = off.ToString("X");
                 pending.Enqueue(Expect(l => l == "# OK ota " + a || l.StartsWith("# ERR"), 10000, "OTA", ct));
-                await WriteAsync($"OTA W {a} {Convert.ToHexString(fw, off, Math.Min(chunk, fw.Length - off))}\n", ct);
+                int n = Math.Min(chunk, fw.Length - off);
+                if (block > 0) await WriteBlockAsync("OTAB", off, fw, n, ct);
+                else await WriteAsync($"OTA W {a} {Convert.ToHexString(fw, off, n)}\n", ct);
                 if (pending.Count >= OtaWindow) OtaCheck(await pending.Dequeue());
                 if (off % 16384 == 0) progress?.Report(off / (double)fw.Length);
             }
@@ -287,7 +354,8 @@ public abstract class LineBridge : IBridge
         }
         catch
         {
-            try { await WriteAsync("OTA ABORT\n", CancellationToken.None); } catch { }
+            // Waits for the answer: the bridge first answers what was still on the way, and the next command must not take that for its own.
+            try { await CommandAsync("OTA ABORT", l => l.StartsWith("# OK ota abort"), 3000, CancellationToken.None); } catch { }
             throw;
         }
         OtaCheck(await CommandAsync("OTA END", l => l.StartsWith("# OK ota end") || l.StartsWith("# ERR"), 20000, ct));
