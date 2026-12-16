@@ -152,7 +152,14 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          docker run --rm -v "$PWD:/work" -w /work/firmware espressif/idf:v6.0.3 python build.py 2>&1 | tee build.log
+          if docker pull -q espressif/idf:v6.0.3; then
+            docker run --rm -v "$PWD:/work" -w /work/firmware espressif/idf:v6.0.3 python build.py 2>&1 | tee build.log
+          else   # Docker Hub is down or limits GitHub: same version straight from Espressif
+            git clone -q --depth 1 -b v6.0.3 --recurse-submodules --shallow-submodules https://github.com/espressif/esp-idf.git "$RUNNER_TEMP/esp-idf"
+            "$RUNNER_TEMP/esp-idf/install.sh" esp32c3,esp32s3 > install.log 2>&1 || { tail -40 install.log; exit 1; }
+            set +e; . "$RUNNER_TEMP/esp-idf/export.sh"; set -e
+            (cd firmware && python build.py) 2>&1 | tee build.log
+          fi
           ! grep -E "main/.*warning:" build.log
           ls -l firmware/out
       - uses: actions/upload-artifact@v4
