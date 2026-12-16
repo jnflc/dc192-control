@@ -372,7 +372,7 @@ public sealed partial class MainWindow
         OverviewClear.IsEnabled = _selection.Any(_img.IsRecorded);
         OverviewHint.Text = n > 0 ? $"{Scenes(n)} ausgewählt"
             : _clip.Count > 0 ? "Wähle die Szene, ab der eingefügt werden soll."
-            : "Klicke Szenen oder ganze Bänke an, um sie auszuwählen. Doppelklick öffnet eine Szene.";
+            : "Klicken wählt Szenen oder Bänke aus, Doppelklick öffnet.";
     }
 
     private void OverviewOpen_Click(object sender, RoutedEventArgs e) => OpenScene(_selection.First());

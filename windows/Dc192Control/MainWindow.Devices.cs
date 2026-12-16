@@ -156,7 +156,7 @@ public sealed partial class MainWindow
     private void LayoutSceneHeader(double width)
     {
         double inner = width - 48;
-        int mode = inner >= 1140 ? 0 : inner >= 620 ? 1 : 2;
+        int mode = inner >= 1200 ? 0 : inner >= 770 ? 1 : 2;
         Grid.SetRow(ScenePicker, mode == 2 ? 1 : 0);
         Grid.SetColumn(ScenePicker, mode == 2 ? 0 : 1);
         Grid.SetColumnSpan(ScenePicker, mode == 2 ? 3 : 1);

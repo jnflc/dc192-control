@@ -84,7 +84,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
                             <ComboBox x:Name="BankBox" Header="Bank" Width="110" SelectionChanged="BankBox_SelectionChanged" />
                             <Button Content="Alle Szenen" VerticalAlignment="Bottom" Click="Overview_Click" ToolTipService.ToolTip="Alle Bänke auf einen Blick, mehrere Szenen auswählen" />
                         </StackPanel>
@@ -152,7 +152,7 @@
                         </DropDownButton>
                         <Button x:Name="OverviewClear" Content="Leeren" Click="OverviewClear_Click" />
                     </StackPanel>
-                    <Grid Grid.Row="2" ColumnSpacing="6">
+                    <Grid Grid.Row="2" ColumnSpacing="6" MinHeight="38">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />

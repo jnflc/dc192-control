@@ -52,10 +52,13 @@ function Open-Page([string]$Name) {
 
 function Press([string]$Name, [switch]$Toggle) {
     $pattern = if ($Toggle) { [System.Windows.Automation.TogglePattern]::Pattern } else { [System.Windows.Automation.InvokePattern]::Pattern }
-    $all = $A::FromHandle($h).FindAll($sub, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $Name)))
-    foreach ($e in $all) {
-        $o = $null
-        if ($e.TryGetCurrentPattern($pattern, [ref]$o)) { if ($Toggle) { $o.Toggle() } else { $o.Invoke() }; Start-Sleep -Milliseconds 700; return }
+    foreach ($try in 1..10) {   # the page may still be loading
+        $all = $A::FromHandle($h).FindAll($sub, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $Name)))
+        foreach ($e in $all) {
+            $o = $null
+            if ($e.TryGetCurrentPattern($pattern, [ref]$o)) { if ($Toggle) { $o.Toggle() } else { $o.Invoke() }; Start-Sleep -Milliseconds 700; return }
+        }
+        Start-Sleep -Milliseconds 500
     }
     throw "button $Name not found"
 }

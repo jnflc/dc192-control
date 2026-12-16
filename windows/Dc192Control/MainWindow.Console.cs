@@ -57,6 +57,7 @@ public sealed partial class MainWindow
                 var b = Make(label, glyph, (_, _) => run());
                 b.LabelPosition = CommandBarLabelPosition.Collapsed;
                 b.IsEnabled = false;
+                b.Width = 44;
                 ToolTipService.SetToolTip(b, $"{label} ({keys})");
                 return b;
             }
