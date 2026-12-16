@@ -20,6 +20,11 @@ public static class Win {
     public uint touchFlags, mask; public R contact, contactRaw; public uint orientation, pressure; }
   [DllImport("user32.dll", SetLastError = true)] public static extern bool InitializeTouchInjection(uint max, uint mode);
   [DllImport("user32.dll", SetLastError = true)] public static extern bool InjectTouchInput(uint n, [In] Touch[] t);
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+  // A real mouse event; SetCursorPos alone is not reported to the app while a button is held.
+  public static void Mouse(int x, int y) {
+    mouse_event(0x8001, (int)Math.Ceiling(x * 65536.0 / GetSystemMetrics(0)), (int)Math.Ceiling(y * 65536.0 / GetSystemMetrics(1)), 0, UIntPtr.Zero);
+  }
   // Fingers side by side: down at (x1,y1), along to (x2,y2), up again.
   public static void Swipe(int fingers, int x1, int y1, int x2, int y2) {
     const int steps = 40;
@@ -101,7 +106,7 @@ function Move-Mouse([object[]]$Points, [int]$Rest = 100) {
     [void][Win]::SetCursorPos($f[0], $f[1]); Start-Sleep -Milliseconds 300
     [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100
     foreach ($t in $Points | Select-Object -Skip 1) {
-        foreach ($k in 1..20) { [void][Win]::SetCursorPos([int]($f[0] + ($t[0] - $f[0]) * $k / 20), [int]($f[1] + ($t[1] - $f[1]) * $k / 20)); Start-Sleep -Milliseconds 15 }
+        foreach ($k in 1..20) { [Win]::Mouse([int]($f[0] + ($t[0] - $f[0]) * $k / 20), [int]($f[1] + ($t[1] - $f[1]) * $k / 20)); Start-Sleep -Milliseconds 20 }
         $f = $t
     }
     Start-Sleep -Milliseconds $Rest
@@ -151,11 +156,11 @@ foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
     $a1 = Get-Middle 1 3; $b1 = Get-Middle 1 8
     [Win]::Swipe(2, $a1[0], $a1[1], $b1[0], $b1[1]); Start-Sleep -Milliseconds 700
     Assert-Selected 5 "two fingers, taken out"
-    $a1 = Get-Middle 5 3; $top = (Get-Middle 1 1)[1]
+    $a1 = Get-Middle 7 3
     [Win]::Swipe(1, $a1[0], $a1[1], $a1[0], $a1[1] - 150); Start-Sleep -Milliseconds 1500
-    if ((Get-Middle 1 1)[1] -gt $top - 60) { throw "one finger did not scroll" }
+    if ((Get-Middle 7 3)[1] -gt $a1[1] - 60) { throw "one finger did not scroll" }
     Assert-Selected 5 "one finger scrolls"
-    [Win]::Swipe(1, $a1[0], $a1[1] - 150, $a1[0], $a1[1] + 150); Start-Sleep -Milliseconds 1500
+    [Win]::Swipe(1, $a1[0], $a1[1] - 150, $a1[0], $a1[1] + 120); Start-Sleep -Milliseconds 1500
     Press "Fertig"
     $r = New-Object Win+R; [void][Win]::GetWindowRect($h, [ref]$r)
     $from = Get-Middle 1 1
@@ -165,6 +170,9 @@ foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
     "ok dragging, scrolled along: $n2"
     Save-Shot "windows-$($size[0])-ziehen-rand"
     Press "Fertig"
+    Press "Zurück zur Szene"   # opened again, the page starts at the top
+    Press "Alle Szenen"
+    Start-Sleep -Milliseconds 700
     Press "Auswählen"
     foreach ($s in 2, 3, 4) { Press "Bank 1 · Szene $s" -Toggle }
     Save-Shot "windows-$($size[0])-auswahl"

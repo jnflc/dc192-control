@@ -305,27 +305,40 @@ public sealed partial class MainWindow
     /// <summary>Touch screen: one finger scrolls, two fingers select.</summary>
     private readonly Dictionary<uint, (Pointer Pointer, Windows.Foundation.Point At)> _fingers = new();
     private bool _twoFingers;
+    private double _restX, _restY;   // from the remaining finger to the middle, if the system has taken the other one
 
     private void BuildOverviewTouch()
     {
         void Middle()
         {
-            _dragX = _fingers.Values.Average(f => f.At.X);
-            _dragY = _fingers.Values.Average(f => f.At.Y);
+            bool both = _fingers.Count > 1;
+            _dragX = _fingers.Values.Average(f => f.At.X) + (both ? 0 : _restX);
+            _dragY = _fingers.Values.Average(f => f.At.Y) + (both ? 0 : _restY);
         }
         void Up(PointerRoutedEventArgs e)
         {
-            if (!_fingers.Remove(e.Pointer.PointerId)) return;
-            if (_twoFingers) { EndDrag(); OverviewRows.ReleasePointerCaptures(); }
+            if (!_fingers.Remove(e.Pointer.PointerId) || !_twoFingers) return;
             _twoFingers = false;
+            EndDrag();
+            OverviewRows.ReleasePointerCaptures();
+        }
+        // The system may take a finger for scrolling although the page has captured it. The other one goes on selecting.
+        void Taken(PointerRoutedEventArgs e)
+        {
+            if (!_twoFingers || _fingers.Count < 2 || !_fingers.ContainsKey(e.Pointer.PointerId)) { Up(e); return; }
+            _fingers.Remove(e.Pointer.PointerId);
+            var left = _fingers.Values.First().At;
+            (_restX, _restY) = (_dragX - left.X, _dragY - left.Y);
+            OverviewRows.CancelDirectManipulations();
         }
         OverviewRows.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
-            if (!IsTouch(e) || _placing) return;
+            if (!IsTouch(e) || _placing || _twoFingers) return;
             _fingers[e.Pointer.PointerId] = (e.Pointer, e.GetCurrentPoint(OverviewScroll).Position);
             if (_fingers.Count != 2) return;
             _twoFingers = true;
-            OverviewRows.CancelDirectManipulations();   // no scrolling with two fingers
+            OverviewRows.CancelDirectManipulations();   // no scrolling with two fingers; the second one is only known to the system after this event
+            DispatcherQueue.TryEnqueue(() => { if (_twoFingers) OverviewRows.CancelDirectManipulations(); });
             foreach (var f in _fingers.Values.ToList()) OverviewRows.CapturePointer(f.Pointer);   // and no click on the tiles
             Middle();
             var at = OverviewScroll.TransformToVisual(OverviewRows).TransformPoint(new Windows.Foundation.Point(_dragX, _dragY));
@@ -335,19 +348,38 @@ public sealed partial class MainWindow
         {
             if (!_fingers.TryGetValue(e.Pointer.PointerId, out var f)) return;
             _fingers[e.Pointer.PointerId] = (f.Pointer, e.GetCurrentPoint(OverviewScroll).Position);
-            if (!_twoFingers || _fingers.Count != 2) return;
+            if (!_twoFingers) return;
+            if (!_dragging) OverviewRows.CancelDirectManipulations();
             Middle();
             DragSelect();
         }), true);
-        OverviewRows.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) => Up(e)), true);
-        OverviewRows.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler((_, e) => Up(e)), true);
+        OverviewRows.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (_twoFingers && _fingers.TryGetValue(e.Pointer.PointerId, out var f))
+            {
+                _fingers[e.Pointer.PointerId] = (f.Pointer, e.GetCurrentPoint(OverviewScroll).Position);
+                Middle();
+                DragSelect();
+            }
+            Up(e);
+        }), true);
+        OverviewRows.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler((_, e) => Taken(e)), true);
         // A tile loses the finger when the page takes it over for selecting; that is not the end.
-        OverviewRows.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, e) => { if (!_twoFingers || ReferenceEquals(e.OriginalSource, OverviewRows)) Up(e); }), true);
+        OverviewRows.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, e) => { if (!_twoFingers || ReferenceEquals(e.OriginalSource, OverviewRows)) Taken(e); }), true);
     }
 
     private void BuildOverviewDrag()
     {
         BuildOverviewTouch();
+        // A quick drag may report nothing between start and end, so the end counts too.
+        void Release(PointerRoutedEventArgs e)
+        {
+            if (_dragStart == null || IsTouch(e)) return;
+            var p = e.GetCurrentPoint(OverviewScroll).Position;
+            (_dragX, _dragY) = (p.X, p.Y);
+            DragSelect();
+            EndDrag();
+        }
         // The tiles handle the pointer themselves, so listen to handled events too.
         OverviewRows.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
@@ -359,12 +391,12 @@ public sealed partial class MainWindow
         {
             if (_dragStart == null || IsTouch(e)) return;
             var p = e.GetCurrentPoint(OverviewScroll);
-            if (!p.Properties.IsLeftButtonPressed) { EndDrag(); return; }
+            if (!p.Properties.IsLeftButtonPressed) { Release(e); return; }
             (_dragX, _dragY) = (p.Position.X, p.Position.Y);
             DragSelect();
         }), true);
-        OverviewRows.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) => { if (!IsTouch(e)) EndDrag(); }), true);
-        OverviewRows.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, e) => { if (!IsTouch(e)) EndDrag(); }), true);
+        OverviewRows.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) => Release(e)), true);
+        OverviewRows.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, e) => Release(e)), true);
     }
 
     private void DragSelect()
@@ -461,6 +493,12 @@ public sealed partial class MainWindow
     }
 
     private void TileClicked(int s)
+    {
+        // With the mouse, the tile reports the click before the page hears where the button was released: it may still be a quick drag.
+        if (_dragStart != null) DispatcherQueue.TryEnqueue(() => TileChosen(s)); else TileChosen(s);
+    }
+
+    private void TileChosen(int s)
     {
         if (_dragging) { UpdateSceneActions(); return; }   // the end of a drag; the tile has switched itself
         static bool Down(VirtualKey k) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
