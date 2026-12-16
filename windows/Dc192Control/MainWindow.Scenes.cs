@@ -1,0 +1,413 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Dc192Control.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.System;
+
+namespace Dc192Control;
+
+/// <summary>Undo for every edit, and the page "Alle Szenen" for working with several scenes at once.</summary>
+public sealed partial class MainWindow
+{
+    // ===================== undo =====================
+    /// <summary>State of the app at one point, with the scene that was open.</summary>
+    private sealed record Step(byte[] Image, string Devices, int Bank, int Scene);
+
+    private readonly List<Step> _undo = new(), _redo = new();
+    private readonly List<(AppBarButton Undo, AppBarButton Redo)> _undoButtons = new();
+    private Step? _state;   // as of the last edit
+    private DateTime _lastEdit;
+    private bool _restoring;
+
+    /// <summary>The next edit becomes a step of its own, however quickly it follows the last one.</summary>
+    private void NewUndoStep() => _lastEdit = default;
+
+    /// <summary>Called after every edit. Edits in quick succession (dragging a slider) are one step.</summary>
+    private void RecordEdit(bool devices = false)
+    {
+        if (_restoring) return;
+        var now = new Step((byte[])_img.Data.Clone(), devices || _state == null ? Device.Export(_devices) : _state.Devices, _bank, _scene);
+        if (_state != null)
+        {
+            if (_state.Devices == now.Devices && _state.Image.AsSpan().SequenceEqual(now.Image)) return;
+            if ((DateTime.UtcNow - _lastEdit).TotalSeconds >= 1)
+            {
+                _undo.Add(_state with { Bank = _bank, Scene = _scene });
+                if (_undo.Count > MaxUndo) _undo.RemoveAt(0);
+                _redo.Clear();
+            }
+            _lastEdit = DateTime.UtcNow;
+        }
+        _state = now;
+        UpdateUndoButtons();
+    }
+
+    private void ImageEdited()
+    {
+        _autosave.Start();
+        RecordEdit();
+        UpdateSyncState();
+    }
+
+    private void UpdateUndoButtons()
+    {
+        foreach (var (u, r) in _undoButtons) { u.IsEnabled = _undo.Count > 0; r.IsEnabled = _redo.Count > 0; }
+    }
+
+    private void Restore(List<Step> from, List<Step> to)
+    {
+        if (from.Count == 0 || _state == null || DialogOpen) return;
+        var s = from[^1];
+        from.RemoveAt(from.Count - 1);
+        to.Add(_state with { Bank = s.Bank, Scene = s.Scene });
+        int device = DeviceList.SelectedIndex;
+        _restoring = true;
+        try
+        {
+            _bank = s.Bank;
+            _scene = s.Scene;
+            BankBox.SelectedIndex = s.Bank;
+            bool devices = s.Devices != _state.Devices;
+            ReplaceImage(new Dc192Image(s.Image));
+            if (devices)
+            {
+                ReplaceDevices(Device.ImportOrEmpty(s.Devices));
+                RefreshDeviceList(_devices.ElementAtOrDefault(device));
+            }
+        }
+        finally { _restoring = false; }
+        _state = s;
+        NewUndoStep();
+        Info.IsOpen = false;
+        UpdateUndoButtons();
+        if (OverviewPage.Visibility == Visibility.Visible) RefreshOverview();
+    }
+
+    private void Undo() => Restore(_undo, _redo);
+    private void Redo() => Restore(_redo, _undo);
+
+    private bool DialogOpen => VisualTreeHelper.GetOpenPopupsForXamlRoot(Content.XamlRoot).Any(p => p.Child is ContentDialog);
+
+    private void BuildShortcuts()
+    {
+        void Add(UIElement on, VirtualKey key, VirtualKeyModifiers mod, Action action)
+        {
+            var k = new KeyboardAccelerator { Key = key, Modifiers = mod };
+            k.Invoked += (_, a) =>
+            {
+                // Text fields keep their own undo, copy and delete.
+                if (DialogOpen || FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox or PasswordBox) return;
+                if (on == OverviewPage && OverviewPage.Visibility != Visibility.Visible) return;
+                a.Handled = true;
+                action();
+            };
+            on.KeyboardAccelerators.Add(k);
+            on.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+        }
+        Add(Content, VirtualKey.Z, VirtualKeyModifiers.Control, Undo);
+        Add(Content, VirtualKey.Y, VirtualKeyModifiers.Control, Redo);
+        Add(OverviewPage, VirtualKey.Delete, VirtualKeyModifiers.None, () => ClearScenes(Selected));
+        Add(OverviewPage, VirtualKey.C, VirtualKeyModifiers.Control, () => CopyScenes(Selected));
+        Add(OverviewPage, VirtualKey.V, VirtualKeyModifiers.Control, () => { if (_selection.Count > 0) PasteScenes(_selection.Min()); });
+        Add(OverviewPage, VirtualKey.A, VirtualKeyModifiers.Control, () => SelectScenes(Recorded));
+        Add(OverviewPage, VirtualKey.Escape, VirtualKeyModifiers.None, () => SelectScenes(Array.Empty<int>()));
+    }
+
+    // ===================== one or several scenes =====================
+    /// <summary>Copied scenes in order; null stands for an empty one.</summary>
+    private List<byte[]?> _clip = new();
+
+    private List<int> Recorded => Enumerable.Range(0, Dc192Image.SceneCount).Where(_img.IsRecorded).ToList();
+    private static string Scenes(int n) => n == 1 ? "1 Szene" : $"{n} Szenen";
+
+    /// <summary>Makes several changes one undo step and refreshes what shows them.</summary>
+    private void EditScenes(Action<Dc192Image> edit)
+    {
+        var img = new Dc192Image(_img.Data);
+        edit(img);
+        NewUndoStep();
+        ReplaceImage(img);
+        if (OverviewPage.Visibility == Visibility.Visible) RefreshOverview();
+    }
+
+    private void ClearScenes(IReadOnlyList<int> list)
+    {
+        var rec = list.Where(_img.IsRecorded).ToList();
+        if (rec.Count == 0) return;
+        var used = Enumerable.Range(0, Dc192Image.Chases).Where(c => _img.ChaseSteps(c).Intersect(rec).Any()).Select(c => $"{c + 1}").ToList();
+        EditScenes(img => rec.ForEach(img.EraseScene));
+        SelectScenes(Array.Empty<int>());
+        ShowInfo((rec.Count == 1 ? Dc192Image.SceneName(rec[0]) : Scenes(rec.Count)) + " geleert." +
+                 (used.Count > 0 ? $" Noch verwendet in Chase {string.Join(", ", used)}." : ""), InfoBarSeverity.Success, undo: true);
+    }
+
+    private void DarkenScene(int s)
+    {
+        EditScenes(img => img.ClearScene(s));
+        ShowInfo($"{Dc192Image.SceneName(s)}: alle Kanäle stehen auf 0.", InfoBarSeverity.Success, undo: true);
+    }
+
+    private void CopyScenes(IReadOnlyList<int> list)
+    {
+        if (list.Count == 0) return;
+        _clip = list.OrderBy(s => s).Select(s => _img.IsRecorded(s) ? _img.GetScene(s) : null).ToList();
+        SelectScenes(Array.Empty<int>());
+        ShowInfo($"{(list.Count == 1 ? Dc192Image.SceneName(list[0]) : Scenes(list.Count))} kopiert. Wähle die Szene, {(list.Count == 1 ? "in die" : "ab der")} eingefügt werden soll, und klicke auf „Einfügen“.",
+            InfoBarSeverity.Informational);
+    }
+
+    /// <summary>Pastes the copied scenes one after another, beginning at <paramref name="start"/>.</summary>
+    private void PasteScenes(int start)
+    {
+        var fit = _clip.Take(Dc192Image.SceneCount - start).ToList();
+        if (fit.Count == 0) return;
+        EditScenes(img =>
+        {
+            for (int i = 0; i < fit.Count; i++)
+                if (fit[i] is { } v) img.SetScene(start + i, v); else img.EraseScene(start + i);
+        });
+        SelectScenes(Array.Empty<int>());
+        ShowInfo((fit.Count == 1 ? $"In {Dc192Image.SceneName(start)} eingefügt." : $"{Scenes(fit.Count)} ab {Dc192Image.SceneName(start)} eingefügt.") +
+                 (fit.Count < _clip.Count ? $" Für die übrigen {_clip.Count - fit.Count} war dahinter kein Platz." : ""), InfoBarSeverity.Success, undo: true);
+    }
+
+    private void AppendToChase(int chase, IReadOnlyList<int> scenes)
+    {
+        var steps = _img.ChaseSteps(chase);
+        var fit = scenes.Take(Dc192Image.MaxChaseSteps - steps.Count).ToList();
+        if (fit.Count == 0) { ShowInfo("Ein Chase hat höchstens 240 Steps.", InfoBarSeverity.Warning); return; }
+        steps.AddRange(fit);
+        EditScenes(img => img.SetChaseSteps(chase, steps));
+        SelectScenes(Array.Empty<int>());
+        ShowInfo($"{Scenes(fit.Count)} an Chase {chase + 1} angehängt." + (fit.Count < scenes.Count ? " Mehr als 240 Steps passen nicht hinein." : ""), InfoBarSeverity.Success, undo: true);
+    }
+
+    /// <summary>Right click on a scene, on the page "Szenen" as well as in the overview.</summary>
+    private MenuFlyout SceneMenu(Func<int> scene, bool open)
+    {
+        var m = new MenuFlyout();
+        void Fill()
+        {
+            int s = scene();
+            bool rec = _img.IsRecorded(s);
+            m.Items.Clear();
+            void Item(string text, bool enabled, Action run)
+            {
+                var it = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
+                it.Click += (_, _) => run();
+                m.Items.Add(it);
+            }
+            if (open) Item("Bearbeiten", true, () => OpenScene(s));
+            Item("Kopieren", rec, () => CopyScenes(new[] { s }));
+            Item(_clip.Count > 1 ? $"{Scenes(_clip.Count)} ab hier einfügen" : "Einfügen", _clip.Count > 0, () => PasteScenes(s));
+            Item("Alle Kanäle auf 0", true, () => DarkenScene(s));
+            Item("Leeren", rec, () => ClearScenes(new[] { s }));
+        }
+        m.Items.Add(new MenuFlyoutItem { Text = "Kopieren" });   // an empty menu would not open at all
+        m.Opening += (_, _) => Fill();
+        return m;
+    }
+
+    // ===================== number and colours of a scene =====================
+    private List<Windows.UI.Color> PreviewColors(int index, int limit = 4)
+    {
+        var scene = _img.GetScene(index);
+        var l = new List<Windows.UI.Color>();
+        foreach (var d in _devices.Where(d => FixtureProfile.HasColor(d.Roles)).OrderBy(d => d.Address))
+        {
+            double dim = FixtureProfile.GetDimmer(scene, d.Base, d.Roles);
+            foreach (var seg in FixtureProfile.Segments(d.Roles))
+            {
+                if (l.Count == limit) return l;
+                var (r, g, b) = FixtureProfile.GetColor(scene, d.Base, d.Roles, seg);
+                l.Add(Windows.UI.Color.FromArgb(255, (byte)(r * dim), (byte)(g * dim), (byte)(b * dim)));
+            }
+        }
+        return l;
+    }
+
+    private static StackPanel ColorChips(IEnumerable<Windows.UI.Color> colors)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var c in colors)
+            row.Children.Add(new Border
+            {
+                Width = 10, Height = 10, CornerRadius = new CornerRadius(2), BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(120, 128, 128, 128)), Background = new SolidColorBrush(c)
+            });
+        return row;
+    }
+
+    /// <summary>Puts number and colours on a scene button, so that a scene can be found without opening it.</summary>
+    private void ShowScene(ContentControl button, int index, bool bankInName = true)
+    {
+        bool rec = _img.IsRecorded(index);
+        int number = index % Dc192Image.ScenesPerBank + 1;
+        var body = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
+        body.Children.Add(new TextBlock { Text = $"{number}", HorizontalAlignment = HorizontalAlignment.Center });
+        if (rec) body.Children.Add(ColorChips(PreviewColors(index)));
+        else body.Children.Add(new TextBlock { Text = "leer", FontSize = 10, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center });
+        button.Content = body;
+        AutomationProperties.SetName(button, (bankInName ? Dc192Image.SceneName(index) : $"Szene {number}") + (rec ? "" : ", leer"));
+    }
+
+    // ===================== page "Alle Szenen" =====================
+    private ToggleButton[]? _tiles;
+    private readonly HashSet<int> _selection = new();
+    private (int Scene, long Time) _lastClick = (-1, 0);
+
+    private List<int> Selected => _selection.OrderBy(s => s).ToList();
+
+    private void ShowOverview(bool show)
+    {
+        OverviewPage.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ScenesPage.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        if (!show) return;
+        if (_tiles == null) BuildOverview();
+        RefreshOverview();
+        SelectScenes(Array.Empty<int>());
+        int bank = _bank;
+        DispatcherQueue.TryEnqueue(() => ((FrameworkElement)OverviewRows.Children[bank]).StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false }));
+    }
+
+    private void Overview_Click(object sender, RoutedEventArgs e) => ShowOverview(true);
+    private void OverviewBack_Click(object sender, RoutedEventArgs e) => ShowOverview(false);
+
+    private void BuildOverview()
+    {
+        _tiles = new ToggleButton[Dc192Image.SceneCount];
+        for (int b = 0; b < Dc192Image.Banks; b++)
+        {
+            int bank = b;
+            var row = new Grid { ColumnSpacing = 6 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
+            var all = new Button { Content = $"Bank {b + 1}", HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+            ToolTipService.SetToolTip(all, "Ganze Bank auswählen");
+            AutomationProperties.SetName(all, $"Ganze Bank {b + 1} auswählen");
+            all.Click += (_, _) =>
+            {
+                var l = Enumerable.Range(Dc192Image.SceneIndex(bank, 0), Dc192Image.ScenesPerBank).ToList();
+                SelectScenes(l.All(_selection.Contains) ? _selection.Except(l) : _selection.Union(l));
+            };
+            row.Children.Add(all);
+            for (int s = 0; s < Dc192Image.ScenesPerBank; s++)
+            {
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                int index = Dc192Image.SceneIndex(b, s);
+                var t = new ToggleButton { Height = 50, Padding = new Thickness(4, 4, 4, 6), HorizontalAlignment = HorizontalAlignment.Stretch, ContextFlyout = SceneMenu(() => index, true) };
+                t.Click += (_, _) => TileClicked(index);
+                Grid.SetColumn(t, s + 1);
+                row.Children.Add(t);
+                _tiles[index] = t;
+            }
+            OverviewRows.Children.Add(row);
+        }
+        for (int c = 0; c < Dc192Image.Chases; c++)
+        {
+            int chase = c;
+            var it = new MenuFlyoutItem { Text = $"Chase {c + 1}" };
+            it.Click += (_, _) => AppendToChase(chase, Selected);
+            OverviewChases.Items.Add(it);
+        }
+        OverviewChases.Opening += (_, _) =>
+        {
+            for (int c = 0; c < Dc192Image.Chases; c++) ((MenuFlyoutItem)OverviewChases.Items[c]).Text = $"Chase {c + 1} · {ChaseSummary(_img, c)}";
+        };
+    }
+
+    private void RefreshOverview()
+    {
+        if (_tiles == null) return;
+        for (int s = 0; s < _tiles.Length; s++) ShowScene(_tiles[s], s);
+        UpdateSceneActions();
+    }
+
+    /// <summary>A click adds the scene to the selection or takes it out; two quick clicks open it.</summary>
+    private void TileClicked(int s)
+    {
+        long now = Environment.TickCount64;
+        if (_lastClick.Scene == s && now - _lastClick.Time < 450) { _lastClick = (-1, 0); OpenScene(s); return; }
+        _lastClick = (s, now);
+        if (!_selection.Remove(s)) _selection.Add(s);
+        UpdateSceneActions();
+    }
+
+    private void SelectScenes(IEnumerable<int> list)
+    {
+        var l = list.ToList();
+        _selection.Clear();
+        _selection.UnionWith(l);
+        if (_tiles != null) for (int s = 0; s < _tiles.Length; s++) _tiles[s].IsChecked = _selection.Contains(s);
+        UpdateSceneActions();
+    }
+
+    private void OpenScene(int s)
+    {
+        _bank = s / Dc192Image.ScenesPerBank;
+        _scene = s % Dc192Image.ScenesPerBank;
+        BankBox.SelectedIndex = _bank;
+        LoadScene();
+        var page = Nav.MenuItems.OfType<NavigationViewItem>().First(i => (string)i.Tag == "scenes");
+        if (ReferenceEquals(Nav.SelectedItem, page)) ShowOverview(false); else Nav.SelectedItem = page;
+    }
+
+    /// <summary>Buttons that act on the open scene or on the selected ones.</summary>
+    private void UpdateSceneActions()
+    {
+        bool rec = _img.IsRecorded(SceneIdx);
+        CopyButton.IsEnabled = ClearButton.IsEnabled = rec;
+        PasteButton.IsEnabled = _clip.Count > 0;
+        PasteButton.Content = OverviewPaste.Content = _clip.Count > 1 ? $"{_clip.Count} einfügen" : "Einfügen";
+
+        int n = _selection.Count;
+        OverviewOpen.IsEnabled = n == 1;
+        OverviewCopy.IsEnabled = OverviewChase.IsEnabled = OverviewNone.IsEnabled = n > 0;
+        OverviewPaste.IsEnabled = n > 0 && _clip.Count > 0;
+        OverviewClear.IsEnabled = _selection.Any(_img.IsRecorded);
+        OverviewHint.Text = n > 0 ? $"{Scenes(n)} ausgewählt"
+            : _clip.Count > 0 ? "Wähle die Szene, ab der eingefügt werden soll."
+            : "Klicke Szenen oder ganze Bänke an, um sie auszuwählen. Doppelklick öffnet eine Szene.";
+    }
+
+    private void OverviewOpen_Click(object sender, RoutedEventArgs e) => OpenScene(_selection.First());
+    private void OverviewCopy_Click(object sender, RoutedEventArgs e) => CopyScenes(Selected);
+    private void OverviewPaste_Click(object sender, RoutedEventArgs e) => PasteScenes(_selection.Min());
+    private void OverviewClear_Click(object sender, RoutedEventArgs e) => ClearScenes(Selected);
+    private void OverviewAll_Click(object sender, RoutedEventArgs e) => SelectScenes(Recorded);
+    private void OverviewNone_Click(object sender, RoutedEventArgs e) => SelectScenes(Array.Empty<int>());
+
+    private void Copy_Click(object sender, RoutedEventArgs e) => CopyScenes(new[] { SceneIdx });
+    private void Paste_Click(object sender, RoutedEventArgs e) => PasteScenes(SceneIdx);
+    private void Clear_Click(object sender, RoutedEventArgs e) => ClearScenes(new[] { SceneIdx });
+
+    // ===================== scenes to click on the chase page =====================
+    private readonly Button?[] _chaseTiles = new Button?[Dc192Image.ScenesPerBank];
+
+    private void BuildChaseTiles()
+    {
+        for (int s = 0; s < _chaseTiles.Length; s++)
+        {
+            int scene = s;
+            var b = new Button { Height = 52, Padding = new Thickness(4, 4, 4, 6), HorizontalAlignment = HorizontalAlignment.Stretch };
+            b.Click += (_, _) => InsertSteps(new[] { Dc192Image.SceneIndex(Math.Max(0, ChaseBankBox.SelectedIndex), scene) });
+            ChaseTiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(b, s);
+            ChaseTiles.Children.Add(b);
+            _chaseTiles[s] = b;
+        }
+    }
+
+    private void RefreshChaseTiles()
+    {
+        for (int s = 0; s < _chaseTiles.Length; s++)
+            if (_chaseTiles[s] is { } b) ShowScene(b, Dc192Image.SceneIndex(Math.Max(0, ChaseBankBox.SelectedIndex), s));
+    }
+
+    private void ChaseBankBox_SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshChaseTiles();
+}

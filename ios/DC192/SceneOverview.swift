@@ -51,6 +51,12 @@ extension AppState {
         notice = Notice(text: what + (used.isEmpty ? "" : " Noch verwendet in Chase \(used.joined(separator: ", "))."), canUndo: true)
     }
 
+    func darkenScene(_ s: Int) {
+        newUndoStep()
+        image.clearScene(s)
+        notice = Notice(text: "\(Dc192Image.sceneName(s)): alle Kanäle stehen auf 0.", canUndo: true)
+    }
+
     func copyScenes(_ list: [Int]) {
         clipboard = list.sorted().map { image.isRecorded($0) ? image.scene($0) : nil }
     }
@@ -226,6 +232,7 @@ struct SceneOverview: View {
                     Button("Kopieren", systemImage: "doc.on.doc") { copy([s]) }
                     if !state.clipboard.isEmpty { Button("Einfügen", systemImage: "doc.on.clipboard") { paste(s) } }
                     Button("Auswählen", systemImage: "checkmark.circle") { placing = false; selecting = true; selection.insert(s) }
+                    Button("Alle Kanäle auf 0", systemImage: "lightbulb.slash") { state.darkenScene(s) }
                     if state.image.isRecorded(s) { Button("Leeren", systemImage: "trash", role: .destructive) { state.clearScenes([s]) } }
                 }
         }

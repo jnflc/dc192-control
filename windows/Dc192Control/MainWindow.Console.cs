@@ -20,7 +20,7 @@ public sealed partial class MainWindow
     private static string ConsoleCopy => System.IO.Path.Combine(AppSettings.Dir, "pultstand.bin");
 
     /// <summary>Same commands on every page. Everything that concerns just one page is on that page.</summary>
-    private CommandBar MakeConsoleBar()
+    private CommandBar MakeConsoleBar(bool undo = true)
     {
         var bar = new CommandBar
         {
@@ -50,6 +50,19 @@ public sealed partial class MainWindow
         file.Items.Add(new MenuFlyoutSeparator());
         Item("Neu anfangen …", StartOver_Click);
 
+        if (undo)
+        {
+            AppBarButton Small(string label, string glyph, string keys, Action run)
+            {
+                var b = Make(label, glyph, (_, _) => run());
+                b.LabelPosition = CommandBarLabelPosition.Collapsed;
+                b.IsEnabled = false;
+                ToolTipService.SetToolTip(b, $"{label} ({keys})");
+                return b;
+            }
+            _undoButtons.Add((Small("Rückgängig", "\uE7A7", "Strg+Z", Undo), Small("Wiederholen", "\uE7A6", "Strg+Y", Redo)));
+            bar.PrimaryCommands.Add(new AppBarSeparator());
+        }
         Make("Vom Pult lesen", "\uE896", ReadConsole_Click);
         _sendButtons.Add(Make("An Pult senden", "\uE898", WriteConsole_Click));
         Make("Sicherung", "\uE74E", null).Flyout = file;
@@ -91,10 +104,11 @@ public sealed partial class MainWindow
         var img = everything ? new Dc192Image() : _img.WithoutScenesAndChases();
         BankBox.SelectedIndex = 0;
         _bank = _scene = 0;
+        NewUndoStep();
         ReplaceImage(img);
         if (everything) ReplaceDevices(new List<Device>());
         ShowInfo($"Der bisherige Stand liegt in {BackupDir} ({name}). Am Pult hat sich nichts geändert.", InfoBarSeverity.Success,
-            everything ? "Die App ist jetzt leer" : "Szenen und Chases sind geleert");
+            everything ? "Die App ist jetzt leer" : "Szenen und Chases sind geleert", undo: true);
     }
 
     private bool? InSync => _consoleImage == null ? null : _consoleImage.AsSpan().SequenceEqual(_img.Data);
@@ -122,8 +136,8 @@ public sealed partial class MainWindow
 
     private void BuildConsolePage()
     {
-        foreach (var slot in new[] { ScenesBarSlot, DevicesBarSlot, ControlBarSlot, ChasesBarSlot, SettingsBarSlot, ConnectionBarSlot, HelpBarSlot })
-            slot.Children.Add(MakeConsoleBar());
+        foreach (var slot in new[] { ScenesBarSlot, OverviewBarSlot, DevicesBarSlot, ChasesBarSlot, SettingsBarSlot }) slot.Children.Add(MakeConsoleBar());
+        foreach (var slot in new[] { ControlBarSlot, ConnectionBarSlot, HelpBarSlot }) slot.Children.Add(MakeConsoleBar(false));
 
         for (int c = 1; c <= 16; c++) ConsoleMidiBox.Items.Add($"Kanal {c}");
         JoystickGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

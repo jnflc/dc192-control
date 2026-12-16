@@ -10,6 +10,8 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int he, bool p);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
 }
 "@
@@ -39,13 +41,23 @@ function Save-Shot([string]$Name) {
     $b.Save((Join-Path (Resolve-Path $Out) "$Name.png"))
     "ok $Name $($b.Width)x$($b.Height)"
 }
-function Find-Named([string]$Name) {
-    $A::FromHandle($h).FindFirst($sub, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $Name)))
-}
 function Open-Page([string]$Name) {
-    $e = Find-Named $Name
+    # the help page has headings with the same names, so look for the entry in the navigation
+    $e = $A::FromHandle($h).FindFirst($sub, (New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $Name)),
+        (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))))
     if (-not $e) { throw "page $Name not found" }
     $e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+}
+
+function Press([string]$Name, [switch]$Toggle) {
+    $pattern = if ($Toggle) { [System.Windows.Automation.TogglePattern]::Pattern } else { [System.Windows.Automation.InvokePattern]::Pattern }
+    $all = $A::FromHandle($h).FindAll($sub, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $Name)))
+    foreach ($e in $all) {
+        $o = $null
+        if ($e.TryGetCurrentPattern($pattern, [ref]$o)) { if ($Toggle) { $o.Toggle() } else { $o.Invoke() }; Start-Sleep -Milliseconds 700; return }
+    }
+    throw "button $Name not found"
 }
 
 foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
@@ -55,11 +67,24 @@ foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
         Open-Page $page
         Save-Shot "windows-$($size[0])-$((++$n))"
     }
+    Open-Page "Szenen"
+    Press "Alle Szenen"
+    Save-Shot "windows-$($size[0])-alle-szenen"
+    foreach ($s in 2, 3, 4) { Press "Bank 1 · Szene $s" -Toggle }
+    Save-Shot "windows-$($size[0])-auswahl"
+    Press "Leeren"
+    Save-Shot "windows-$($size[0])-geleert"
+    Press "Rückgängig"
+    # a real double click opens the scene
+    $e = $A::FromHandle($h).FindFirst($sub, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, "Bank 1 · Szene 3")))
+    $q = $e.Current.BoundingRectangle
+    [void][Win]::SetCursorPos($q.X + $q.Width / 2, $q.Y + $q.Height / 2); Start-Sleep -Milliseconds 300
+    foreach ($i in 1, 2) { [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120 }
+    Save-Shot "windows-$($size[0])-doppelklick"
 }
 Open-Page "Pult-Einstellungen"
-(Find-Named "Neu anfangen …").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+Press "Neu anfangen …"
 Save-Shot "windows-schmal-neu-anfangen"
-(Find-Named "Abbrechen").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-Start-Sleep 1
+Press "Abbrechen"
 [void]$p.CloseMainWindow()
 if (-not $p.WaitForExit(8000)) { Stop-Process -Id $p.Id }

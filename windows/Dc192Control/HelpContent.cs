@@ -25,7 +25,11 @@ Achtung: Schreiben ersetzt den gesamten Pult-Speicher. Vorher lesen = Sicherung.
 # Szenen bearbeiten
 • Arbeitsablauf: „Vom Pult lesen“ → Szenen bearbeiten → „An Pult senden“.
 • 30 Bänke × 8 Szenen. Jede Szene enthält 192 Kanalwerte (DMX 1–192; am Pult 12 FIXTURE-Tasten × 16 Kanäle).
-• Unter jeder Szenennummer siehst du die Farben der Szene oder „leer“. Eine leere Szene wird angelegt, sobald du einen Regler bewegst.
+• Unter jeder Szenennummer siehst du die Farben der Szene oder „leer“. Eine leere Szene wird angelegt, sobald du einen Regler bewegst. „Leeren“ macht eine Szene wieder leer.
+• „Alle Szenen“ zeigt alle 30 Bänke untereinander. Klicke Szenen oder ganze Bänke an, um sie auszuwählen, und kopiere oder leere sie zusammen oder hänge sie an einen Chase an. Doppelklick öffnet eine Szene, Rechtsklick zeigt alle Befehle.
+• Mehrere Szenen einfügen: nach dem Kopieren die Szene auswählen, ab der sie stehen sollen, dann „Einfügen“.
+• Tasten in „Alle Szenen“: Strg+C kopieren, Strg+V einfügen, Entf leeren, Strg+A alle belegten auswählen, Esc Auswahl aufheben.
+• Die Pfeile oben (Strg+Z, Strg+Y) nehmen Änderungen an Szenen, Chases, Geräten und Pult-Einstellungen zurück und stellen sie wieder her, bis die App beendet wird.
 • Ist „An Pult senden“ orange, hast du Änderungen, die noch nicht am Pult sind.
 • Die App speichert den aktuellen Stand automatisch. Jeder gelesene Pult-Stand wird zusätzlich unter Dokumente\DC-192 Sicherungen abgelegt.
 • „Sicherung“ → „Als Datei sichern“ und „Datei öffnen“ arbeiten mit .bin-Dateien (genau 65 536 Byte, Rohformat des Pults).
@@ -50,7 +54,7 @@ Achtung: Schreiben ersetzt den gesamten Pult-Speicher. Vorher lesen = Sicherung.
 
 # Chases
 • Ein Chase ist eine Liste von Verweisen auf Szenen (bis 240 Steps). Ändert man eine Szene, ändern sich alle Steps, die auf sie zeigen.
-• Seite „Chases“: links den Chase wählen, rechts Bank und Szene einstellen und „Step hinzufügen“. Neue Steps landen hinter dem markierten Step, sonst am Ende. „Ganze Bank“ fügt alle 8 Szenen der Bank ein, wie [Music/Bkc] + [Midi/Rec] am Pult.
+• Seite „Chases“: links den Chase wählen, rechts die Bank wählen und auf eine Szene klicken. Neue Steps landen hinter dem markierten Step, sonst am Ende. „Ganze Bank hinzufügen“ fügt alle 8 Szenen der Bank ein, wie [Music/Bkc] + [Midi/Rec] am Pult.
 • Reihenfolge per Ziehen oder „Nach oben/unten“. Doppelklick auf einen Step öffnet die Szene im Editor.
 • Tempo und Überblendung (SPEED, FADE TIME) sind Regler am Pult und werden nicht gespeichert.
 

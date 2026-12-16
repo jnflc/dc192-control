@@ -60,7 +60,6 @@ public sealed partial class MainWindow : Window
     private const string BridgeMidiName = "Bridge (DIN-MIDI am ESP32)";
     private Dc192Image _img;
     private int _bank, _scene;
-    private byte[]? _clip;
     private IBridge? _bridge;
     private readonly WinMidi _midi = new();
     private readonly AppSettings _settings = AppSettings.Load();
@@ -86,7 +85,7 @@ public sealed partial class MainWindow : Window
 
         _img = LoadWorkingCopy();
         try { if (File.Exists(ConsoleCopy)) _consoleImage = File.ReadAllBytes(ConsoleCopy); } catch { }
-        _img.Changed += (_, _) => { _autosave!.Start(); UpdateSyncState(); };
+        _img.Changed += (_, _) => ImageEdited();
         _autosave = DispatcherQueue.CreateTimer();
         _autosave.Interval = TimeSpan.FromSeconds(1);
         _autosave.IsRepeating = false;
@@ -100,6 +99,8 @@ public sealed partial class MainWindow : Window
         BuildChasesPage();
         BuildConsolePage();
         BuildAiPage();
+        BuildShortcuts();
+        RecordEdit(true);
         ShowHelp();
         PortRefresh_Click(null, null);
         HostBox.Text = _settings.Host;
@@ -128,7 +129,8 @@ public sealed partial class MainWindow : Window
     private void ReplaceImage(Dc192Image img)
     {
         _img = img;
-        _img.Changed += (_, _) => { _autosave.Start(); UpdateSyncState(); };
+        _img.Changed += (_, _) => ImageEdited();
+        RecordEdit();
         SaveWorkingCopy();
         LoadScene();
         RefreshChases();
@@ -199,9 +201,10 @@ public sealed partial class MainWindow : Window
         {
             bool rec = _img.IsRecorded(Dc192Image.SceneIndex(_bank, s));
             _sceneButtons[s].IsChecked = s == _scene;
-            UpdateScenePreview(s, rec);
+            UpdateScenePreview(s);
             ToolTipService.SetToolTip(_sceneButtons[s], rec ? "Szene belegt" : "Szene leer (wird beim Bearbeiten angelegt)");
         }
+        UpdateSceneActions();
         UpdateSyncState();
     }
 
@@ -210,27 +213,6 @@ public sealed partial class MainWindow : Window
         if (BankBox.SelectedIndex < 0) return;
         _bank = BankBox.SelectedIndex;
         if (_scenesBuilt) LoadScene();
-    }
-
-    private void Copy_Click(object sender, RoutedEventArgs e)
-    {
-        _clip = _img.GetScene(SceneIdx);
-        PasteButton.IsEnabled = true;
-        ShowInfo($"{Dc192Image.SceneName(SceneIdx)} kopiert.", InfoBarSeverity.Informational);
-    }
-
-    private void Paste_Click(object sender, RoutedEventArgs e)
-    {
-        if (_clip == null) return;
-        _img.SetScene(SceneIdx, _clip);
-        LoadScene();
-    }
-
-    private async void Zero_Click(object sender, RoutedEventArgs e)
-    {
-        if (!await ConfirmAsync("Alle Kanäle auf 0", $"{Dc192Image.SceneName(SceneIdx)} wird dunkel. Alle 192 Kanäle dieser Szene stehen danach auf 0.", "Alle auf 0")) return;
-        _img.ClearScene(SceneIdx);
-        LoadScene();
     }
 
     // ----- app-side event log (shown in "Diagnose") -----
@@ -245,8 +227,15 @@ public sealed partial class MainWindow : Window
     private DispatcherQueueTimer? _infoTimer;
     private void InfoTimer_Tick(DispatcherQueueTimer sender, object args) => Info.IsOpen = false;
 
-    private void ShowInfo(string msg, InfoBarSeverity sev, string? title = null)
+    private void ShowInfo(string msg, InfoBarSeverity sev, string? title = null, bool undo = false)
     {
+        Info.ActionButton = null;
+        if (undo)
+        {
+            var b = new Button { Content = "Rückgängig" };
+            b.Click += (_, _) => Undo();
+            Info.ActionButton = b;
+        }
         if (sev is InfoBarSeverity.Error or InfoBarSeverity.Warning) AppLog($"{(sev == InfoBarSeverity.Error ? "Fehler" : "Hinweis")}: {(title != null ? title + ": " : "")}{msg}");
         Info.Title = title ?? "";
         Info.Message = msg;
@@ -412,9 +401,8 @@ public sealed partial class MainWindow : Window
     private void BuildChasesPage()
     {
         for (int b = 1; b <= Dc192Image.Banks; b++) ChaseBankBox.Items.Add($"Bank {b}");
-        for (int s = 1; s <= Dc192Image.ScenesPerBank; s++) ChaseSceneBox.Items.Add($"{s}");
+        BuildChaseTiles();
         ChaseBankBox.SelectedIndex = 0;
-        ChaseSceneBox.SelectedIndex = 0;
     }
 
     private static string ChaseSummary(Dc192Image img, int c)
@@ -430,14 +418,19 @@ public sealed partial class MainWindow : Window
         for (int c = 0; c < Dc192Image.Chases; c++)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(0, 4, 0, 4) };
-            row.Children.Add(new TextBlock { Text = $"Chase {c + 1}", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Width = 80 });
-            row.Children.Add(new TextBlock { Text = ChaseSummary(_img, c), Opacity = 0.7 });
+            row.Children.Add(new TextBlock { Text = $"Chase {c + 1}", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Width = 64 });
+            row.Children.Add(new TextBlock { Text = ChaseSummary(_img, c), Opacity = 0.7, Width = 62 });
+            row.Children.Add(ChaseChips(c));
             ChaseListView.Items.Add(row);
         }
         ChaseListView.SelectedIndex = _chase;
         _chaseUpdating = false;
+        RefreshChaseTiles();
         LoadChase(_chase);
     }
+
+    /// <summary>The first steps of a chase, one colour each.</summary>
+    private StackPanel ChaseChips(int c) => ColorChips(_img.ChaseSteps(c).Take(7).Select(s => PreviewColors(s, 1).FirstOrDefault(Colors.Transparent)));
 
     private void ChaseListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -464,7 +457,7 @@ public sealed partial class MainWindow : Window
             var name = new TextBlock { Text = Dc192Image.SceneName(s) };
             Grid.SetColumn(name, 1);
             row.Children.Add(name);
-            var info = new TextBlock { Text = rec ? "" : "Szene leer (Blackout)", Opacity = 0.6, FontStyle = Windows.UI.Text.FontStyle.Italic };
+            FrameworkElement info = rec ? ColorChips(PreviewColors(s)) : new TextBlock { Text = "Szene leer", Opacity = 0.6, FontStyle = Windows.UI.Text.FontStyle.Italic };
             Grid.SetColumn(info, 2);
             row.Children.Add(info);
             ChaseStepsView.Items.Add(row);
@@ -478,8 +471,13 @@ public sealed partial class MainWindow : Window
 
     private void SaveChase(IEnumerable<int>? select = null)
     {
+        NewUndoStep();
         _img.SetChaseSteps(_chase, _chaseSteps);
-        if (ChaseListView.Items[_chase] is StackPanel sp && sp.Children[1] is TextBlock t) t.Text = ChaseSummary(_img, _chase);
+        if (ChaseListView.Items[_chase] is StackPanel sp && sp.Children[1] is TextBlock t)
+        {
+            t.Text = ChaseSummary(_img, _chase);
+            sp.Children[2] = ChaseChips(_chase);
+        }
         LoadChase(_chase, select);
     }
 
@@ -511,9 +509,6 @@ public sealed partial class MainWindow : Window
         if (add.Count < scenes.Count) ShowInfo($"Nur {add.Count} Steps eingefügt: Ein Chase hat höchstens 240 Steps.", InfoBarSeverity.Warning);
     }
 
-    private void ChaseAddStep_Click(object sender, RoutedEventArgs e)
-        => InsertSteps(new[] { Dc192Image.SceneIndex(Math.Max(0, ChaseBankBox.SelectedIndex), Math.Max(0, ChaseSceneBox.SelectedIndex)) });
-
     /// <summary>Like [Music/Bkc]+[Midi/Rec] on the console: all 8 scenes of the bank, recorded or not.</summary>
     private void ChaseAddBank_Click(object sender, RoutedEventArgs e)
     {
@@ -542,19 +537,12 @@ public sealed partial class MainWindow : Window
     private void ChaseUp_Click(object sender, RoutedEventArgs e) => MoveSteps(-1);
     private void ChaseDown_Click(object sender, RoutedEventArgs e) => MoveSteps(1);
 
-    private async void ChaseClear_Click(object sender, RoutedEventArgs e)
+    private void ChaseClear_Click(object sender, RoutedEventArgs e)
     {
         if (_chaseSteps.Count == 0) return;
-        var dlg = new ContentDialog
-        {
-            Title = $"Chase {_chase + 1} leeren?",
-            Content = $"Alle {_chaseSteps.Count} Steps werden entfernt. Die Szenen selbst bleiben erhalten.",
-            PrimaryButtonText = "Leeren", CloseButtonText = "Abbrechen", DefaultButton = ContentDialogButton.Close,
-            XamlRoot = Content.XamlRoot
-        };
-        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
         _chaseSteps.Clear();
         SaveChase();
+        ShowInfo($"Chase {_chase + 1} geleert. Die Szenen selbst bleiben erhalten.", InfoBarSeverity.Success, undo: true);
     }
 
     private void ChaseStepsView_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
@@ -568,12 +556,7 @@ public sealed partial class MainWindow : Window
     {
         var sel = SelectedStepIndices();
         if (sel.Count != 1) return;
-        int s = _chaseSteps[sel[0]];
-        _bank = s / Dc192Image.ScenesPerBank;
-        _scene = s % Dc192Image.ScenesPerBank;
-        BankBox.SelectedIndex = _bank;
-        LoadScene();
-        Nav.SelectedItem = Nav.MenuItems.OfType<NavigationViewItem>().First(i => (string)i.Tag == "scenes");
+        OpenScene(_chaseSteps[sel[0]]);
     }
 
     private void ChaseOpen_Click(object sender, RoutedEventArgs e) => OpenStepScene();
@@ -1144,6 +1127,7 @@ public sealed partial class MainWindow : Window
     {
         var tag = (args.SelectedItem as NavigationViewItem)?.Tag as string;
         ScenesPage.Visibility = tag == "scenes" ? Visibility.Visible : Visibility.Collapsed;
+        OverviewPage.Visibility = Visibility.Collapsed;
         ControlPage.Visibility = tag == "control" ? Visibility.Visible : Visibility.Collapsed;
         if (tag == "control") _ = KeepLiveLoopAsync();
         DevicesPage.Visibility = tag == "devices" ? Visibility.Visible : Visibility.Collapsed;

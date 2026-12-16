@@ -185,6 +185,13 @@ public sealed class Dc192Image
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>Makes the scene empty, as if it had never been recorded.</summary>
+    public void EraseScene(int index)
+    {
+        Array.Fill(Data, (byte)0xFF, SceneOffset(index), BlockSize);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
     private void EnsureRecorded(int index)
     {
         if (IsRecorded(index)) return;

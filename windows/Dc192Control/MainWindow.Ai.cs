@@ -146,6 +146,7 @@ public sealed partial class MainWindow : IMcpHost
         RequireIdle();
         var before = (byte[])_img.Data.Clone();
         var devBefore = Device.Export(_devices);
+        NewUndoStep();
         if (image != null) ReplaceImage(image);
         if (devices != null) ReplaceDevices(devices);
         _aiUndo.Add(new AiChange(what, before, devBefore, (byte[])_img.Data.Clone(), Device.Export(_devices), _settings.MidiChannel));
@@ -162,6 +163,7 @@ public sealed partial class MainWindow : IMcpHost
         if (!force && (!_img.Data.AsSpan().SequenceEqual(c.ImageAfter) || Device.Export(_devices) != c.DevicesAfter))
             throw new McpToolException("The user has edited something since the last AI change; undoing would discard that as well. Ask the user, then use force");
         _aiUndo.RemoveAt(_aiUndo.Count - 1);
+        NewUndoStep();
         ReplaceImage(new Dc192Image(c.Image));
         if (c.What == BridgeImageLoaded) AdoptMidiChannel(c.LiveChannel);
         if (Device.Export(_devices) != c.Devices) ReplaceDevices(Device.ImportOrEmpty(c.Devices));
