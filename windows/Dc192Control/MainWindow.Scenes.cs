@@ -185,7 +185,7 @@ public sealed partial class MainWindow
         steps.AddRange(fit);
         EditScenes(img => img.SetChaseSteps(chase, steps));
         SelectScenes(Array.Empty<int>());
-        ShowInfo($"{Scenes(fit.Count)} an Chase {chase + 1} angehängt." + (fit.Count < scenes.Count ? " Mehr als 240 Steps passen nicht hinein." : ""), InfoBarSeverity.Success, undo: true);
+        ShowInfo($"{Scenes(fit.Count)} zu Chase {chase + 1} hinzugefügt." + (fit.Count < scenes.Count ? " Mehr als 240 Steps passen nicht hinein." : ""), InfoBarSeverity.Success, undo: true);
     }
 
     /// <summary>Right click on a scene, on the page "Szenen" as well as in the overview.</summary>

@@ -95,7 +95,7 @@ struct ContentView: View {
         if ProcessInfo.processInfo.environment["DC192_UNSENT"] != nil { state.markSynced([UInt8](repeating: 0, count: 65536)) }
         switch ProcessInfo.processInfo.environment["DC192_PAGE"] {
         case "devices": selection = .devices
-        case "overview", "select": selection = .scenes; scenesPath = [.overview]
+        case "overview", "select", "place": selection = .scenes; scenesPath = [.overview]
         case "chase": selection = .chases; chasesPath = [0]
         case "cleared": selection = .scenes; state.clearScenes([0, 1])
         case "scenes": selection = .scenes
@@ -423,7 +423,7 @@ struct ChaseEditorView: View {
 
     var body: some View {
         List {
-            Section("Szene antippen, um sie anzuhängen") {
+            Section("Szene antippen, um sie hinzuzufügen") {
                 Picker("Bank", selection: $bank) {
                     ForEach(0..<Dc192Image.banks, id: \.self) { Text("Bank \($0 + 1)").tag($0) }
                 }
@@ -432,7 +432,7 @@ struct ChaseEditorView: View {
                         SceneTile(index: s, background: Color(uiColor: .tertiarySystemFill)) { state.addToChase(chase, [s]) }
                     }
                 }
-                Button("Alle 8 Szenen der Bank \(bank + 1) anhängen") { state.addToChase(chase, bankScenes) }
+                Button("Alle 8 Szenen der Bank \(bank + 1) hinzufügen") { state.addToChase(chase, bankScenes) }
             }
             Section {
                 if steps.isEmpty {
@@ -935,11 +935,11 @@ struct HelpView: View {
         ("Pult lesen", [
             "Schalter auf DMX, Pult aus.",
             "FIXTURE 2 + FIXTURE 3 + SCENE 1 halten und einschalten – „rEAd“ erscheint.",
-            "Oben rechts auf jeder Seite: „Übertragen“ → „Vom Pult lesen“.",
+            "Oben rechts auf jeder Seite: „Lesen/Senden“ → „Vom Pult lesen“.",
             "SCENE 7 + SCENE 8 einmal zusammen drücken und warten, bis „101“ erscheint (etwa 40 Sekunden).",
         ]),
         ("Pult schreiben", [
-            "Oben rechts „Übertragen“ → „An Pult senden“. Die App zeigt dir die Schritte am Pult.",
+            "Oben rechts „Lesen/Senden“ → „An Pult senden“. Die App zeigt dir die Schritte am Pult.",
             "Schalter auf DMX, Pult aus. FIXTURE 2 + FIXTURE 3 + SCENE 2 halten und einschalten – „rEAd“ blinkt.",
             "„Jetzt senden“ tippen. Das Pult zeigt „reCe“, dann „101“.",
             "Pult aus- und wieder einschalten.",
@@ -968,7 +968,7 @@ struct HelpView: View {
                 Text("Mehrteilige Geräte wie eine Multibar (ein DMX-Anschluss, mehrere Scheinwerfer, gemeinsamer Speed-Regler): „Mehrteiliges Gerät hinzufügen“ legt jedes Teil als eigenes Gerät an und die gemeinsamen Kanäle als Gerät „Steuerung“, alle in einer Gruppe. In den Szenen stehen sie zusammen in einer Karte. Über „Gruppe“ im Gerät fasst du auch vorhandene Geräte zusammen.")
             }
             Section("Szenen") {
-                Text("30 Bänke × 8 Szenen mit je 192 DMX-Kanälen. Unter jeder Nummer siehst du die Farben der Szene oder „leer“. „Leeren“ macht die ganze Szene wieder leer. Ein orangefarbener Punkt an „Übertragen“ heißt: Du hast Änderungen, die noch nicht am Pult sind. Die App speichert automatisch; jede gelesene Sicherung liegt in der Dateien-App unter „DC-192“.")
+                Text("30 Bänke × 8 Szenen mit je 192 DMX-Kanälen. Unter jeder Nummer siehst du die Farben der Szene oder „leer“. „Leeren“ macht die ganze Szene wieder leer. Ein orangefarbener Punkt an „Lesen/Senden“ heißt: Du hast Änderungen, die noch nicht am Pult sind. Die App speichert automatisch; jede gelesene Sicherung liegt in der Dateien-App unter „DC-192“.")
             }
             Section("Mehrere Szenen auf einmal") {
                 Text("„Alle Szenen“ zeigt alle 30 Bänke untereinander. Antippen öffnet eine Szene. Mit „Auswählen“ markierst du einzelne Szenen oder ganze Bänke und leerst oder kopierst sie zusammen oder hängst sie an einen Chase an. Nach dem Kopieren tippst du auf die Szene, ab der eingefügt werden soll.")

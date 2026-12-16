@@ -147,7 +147,7 @@
                         <Button x:Name="OverviewOpen" Content="Bearbeiten" Click="OverviewOpen_Click" />
                         <Button x:Name="OverviewCopy" Content="Kopieren" Click="OverviewCopy_Click" />
                         <Button x:Name="OverviewPaste" Content="Einfügen" Click="OverviewPaste_Click" ToolTipService.ToolTip="Fügt ab der ersten ausgewählten Szene ein" />
-                        <DropDownButton x:Name="OverviewChase" Content="An Chase anhängen">
+                        <DropDownButton x:Name="OverviewChase" Content="Zu Chase hinzufügen">
                             <DropDownButton.Flyout><MenuFlyout x:Name="OverviewChases" /></DropDownButton.Flyout>
                         </DropDownButton>
                         <Button x:Name="OverviewClear" Content="Leeren" Click="OverviewClear_Click" />

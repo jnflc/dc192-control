@@ -29,10 +29,10 @@ struct ConsoleToolbar: ToolbarContent {
             } label: {
                 HStack(spacing: 6) {
                     if state.syncState == .changed { Circle().fill(.orange).frame(width: 9, height: 9) }
-                    Text("Übertragen")
+                    Text("Lesen/Senden")
                 }
             }
-            .accessibilityLabel(state.syncState == .changed ? "Übertragen, Änderungen noch nicht am Pult" : "Übertragen")
+            .accessibilityLabel(state.syncState == .changed ? "Lesen/Senden, Änderungen noch nicht am Pult" : "Lesen/Senden")
         }
     }
 }
@@ -123,6 +123,7 @@ struct ConsoleSheet: View {
 
 /// The buttons stay in view at the bottom, however little room there is for the steps.
 private struct StepsSheet<Content: View, Actions: View>: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let title: String
     let steps: [String]
     var warning: String? = nil
@@ -154,7 +155,7 @@ private struct StepsSheet<Content: View, Actions: View>: View {
                 .padding(.horizontal, 28).padding(.vertical, 14)
                 .background(.bar)
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(steps.count > 1 && sizeClass == .compact ? [.large] : [.medium, .large])   // all steps in view
     }
 }
 

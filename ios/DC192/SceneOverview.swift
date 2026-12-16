@@ -28,6 +28,9 @@ struct NoticeBar: View {
             .padding(.bottom, sizeClass == .regular ? 24 : 72)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .task(id: n.id) {
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["DC192_PAGE"] != nil { return }   // stays for the screenshot
+                #endif
                 try? await Task.sleep(for: .seconds(7))
                 if !Task.isCancelled && state.notice?.id == n.id { state.notice = nil }
             }
@@ -83,7 +86,7 @@ extension AppState {
         steps.append(contentsOf: fitting)
         newUndoStep()
         image.setChaseSteps(chase, steps)
-        notice = Notice(text: "\(AppState.count(fitting.count)) an Chase \(chase + 1) angehängt." + (fitting.count < scenes.count ? " Mehr als 240 Steps passen nicht hinein." : ""), canUndo: true)
+        notice = Notice(text: "\(AppState.count(fitting.count)) zu Chase \(chase + 1) hinzugefügt." + (fitting.count < scenes.count ? " Mehr als 240 Steps passen nicht hinein." : ""), canUndo: true)
     }
 
     /// Colours of the first few light segments, darkened by their dimmer.
@@ -148,7 +151,8 @@ struct SceneTile: View {
             .overlay(alignment: .topTrailing) {
                 if checked == true {
                     Image(systemName: "checkmark.circle.fill").font(.footnote)
-                        .symbolRenderingMode(.palette).foregroundStyle(.white, Color.accentColor).padding(3)
+                        .symbolRenderingMode(.palette).foregroundStyle(.white, Color.accentColor)
+                        .offset(x: 5, y: -5)   // on the corner: narrow tiles have no room beside the number
                 }
             }
             .contentShape(Rectangle())
@@ -183,6 +187,7 @@ struct SceneOverview: View {
                 proxy.scrollTo(state.bank, anchor: .center)
                 #if DEBUG
                 if ProcessInfo.processInfo.environment["DC192_PAGE"] == "select" { selecting = true; selection = [1, 2, 3] }
+                if ProcessInfo.processInfo.environment["DC192_PAGE"] == "place" { copy(Array(0..<8)) }
                 #endif
             }
         }
