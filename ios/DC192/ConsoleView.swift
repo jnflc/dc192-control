@@ -81,6 +81,7 @@ struct ConsoleSheet: View {
             StepsSheet(title: state.transferTitle, steps: state.transferSteps) {
                 ProgressView(value: state.transferProgress)
                 Text(state.transferStatus).foregroundStyle(.secondary)
+            } actions: {
                 Button("Abbrechen", role: .cancel) { state.cancelTransfer() }
                     .buttonStyle(.bordered).controlSize(.large)
             }
@@ -94,20 +95,20 @@ struct ConsoleSheet: View {
                 Label("Ersetzt den ganzen Speicher des Pults: alle Szenen, Chases und Einstellungen. Das Pult hört danach auf MIDI-Kanal \(state.image.midiChannel).",
                       systemImage: "exclamationmark.triangle.fill")
                     .symbolRenderingMode(.multicolor)
-                HStack(spacing: 12) {
-                    Button("Abbrechen", role: .cancel) { state.confirmSend = false }.buttonStyle(.bordered)
-                    Button("Jetzt senden") { state.sendToConsole(); state.confirmSend = false }.mainAction()
-                }
-                .controlSize(.large)
+            } actions: {
+                Button("Abbrechen", role: .cancel) { state.confirmSend = false }.buttonStyle(.bordered).controlSize(.large)
+                Button("Jetzt senden") { state.sendToConsole(); state.confirmSend = false }.mainAction().controlSize(.large)
             }
         }
     }
 }
 
-private struct StepsSheet<Content: View>: View {
+/// The buttons stay in view at the bottom, however little room there is for the steps.
+private struct StepsSheet<Content: View, Actions: View>: View {
     let title: String
     let steps: [String]
     @ViewBuilder let content: Content
+    @ViewBuilder let actions: Actions
 
     var body: some View {
         ScrollView {
@@ -123,6 +124,12 @@ private struct StepsSheet<Content: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(28)
+        }
+        .safeAreaInset(edge: .bottom) {
+            HStack(spacing: 12) { actions }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 28).padding(.vertical, 14)
+                .background(.bar)
         }
         .presentationDetents([.medium, .large])
     }

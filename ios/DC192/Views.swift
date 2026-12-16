@@ -338,7 +338,7 @@ struct ControlView: View {
             }
             Section {
                 HStack(spacing: 12) {
-                    Button { send(Dc192Midi.blackout) } label: { Text("Blackout").bold().frame(maxWidth: .infinity) }
+                    Button { send(Dc192Midi.blackout) } label: { Text("Blackout").bold().lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).tint(Color(red: 0.77, green: 0.17, blue: 0.11))
                     Button { send(Dc192Midi.auto) } label: { Text("Auto").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
                     Button { send(Dc192Midi.audio) } label: { Text("Audio").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
