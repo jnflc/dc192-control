@@ -173,6 +173,9 @@ struct SceneOverview: View {
     /// Scenes were copied; the next tap says where they go.
     @State private var placing = false
     @State private var drag: DragSelection?
+    @State private var keys = HeldKeys()
+    /// Where Shift+click starts: the scene tapped last.
+    @State private var anchor: Int?
 
     private var grid: OverviewGrid { OverviewGrid(regular: sizeClass == .regular) }
     private var recorded: [Int] { (0..<Dc192Image.sceneCount).filter { state.image.isRecorded($0) } }
@@ -184,7 +187,7 @@ struct SceneOverview: View {
                     ForEach(0..<Dc192Image.banks, id: \.self) { bankRow($0).id($0) }
                 }
                 .padding(OverviewGrid.padding)
-                .background(TwoFingerDrag(enabled: !placing) { p, size in
+                .background(SelectionDrag(enabled: !placing, keys: keys) { p, size in
                     drag = DragSelection(start: grid.scene(at: p, in: size), before: selection)
                     selecting = true
                 } moved: { p, size in
@@ -201,11 +204,25 @@ struct SceneOverview: View {
             }
         }
         .background(Color(uiColor: .systemGroupedBackground))
+        .background { shortcuts }
         .safeAreaInset(edge: .top, spacing: 0) { hintBar }
         .safeAreaInset(edge: .bottom, spacing: 0) { if selecting { actionBar } }
         .navigationTitle("Alle Szenen")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ConsoleToolbar(state: state) }
+    }
+
+    /// Same keys as in the Windows app, for an iPad with a keyboard.
+    private var shortcuts: some View {
+        Group {
+            Button("Alle belegten auswählen") { placing = false; selecting = true; selection = Set(recorded) }.keyboardShortcut("a")
+            Button("Kopieren") { if !selection.isEmpty { copy(selection.sorted()) } }.keyboardShortcut("c")
+            Button("Einfügen") { if !state.clipboard.isEmpty { finish(); placing = true } }.keyboardShortcut("v")
+            Button("Leeren") { if !selection.isEmpty { state.clearScenes(selection.sorted()); finish() } }.keyboardShortcut(.delete, modifiers: [])
+            Button("Auswahl beenden") { finish(); placing = false }.keyboardShortcut(.escape, modifiers: [])
+        }
+        .opacity(0)
+        .accessibilityHidden(true)
     }
 
     // MARK: rows
@@ -300,8 +317,19 @@ struct SceneOverview: View {
     // MARK: actions
 
     private func tap(_ s: Int) {
+        let held = keys.flags
+        keys.flags = []
         if placing { paste(s) }
-        else if selecting { if selection.remove(s) == nil { selection.insert(s) } }
+        else if held.contains(.shift) {
+            let from = anchor ?? state.sceneIndex
+            selecting = true
+            selection.formUnion(min(from, s)...max(from, s))
+            anchor = from
+        } else if selecting || held.contains(.command) {
+            selecting = true
+            if selection.remove(s) == nil { selection.insert(s) }
+            anchor = s
+        }
         else { open(s) }
     }
 
@@ -324,5 +352,6 @@ struct SceneOverview: View {
     private func finish() {
         selecting = false
         selection = []
+        anchor = nil
     }
 }

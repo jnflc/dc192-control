@@ -13,6 +13,29 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct Touch {
+    public int type; public uint id, frame, flags; public IntPtr device, target; public P at, himetric, raw, himetricRaw;
+    public uint time, history; public int input; public uint keys; public ulong counter; public int button;
+    public uint touchFlags, mask; public R contact, contactRaw; public uint orientation, pressure; }
+  [DllImport("user32.dll", SetLastError = true)] public static extern bool InitializeTouchInjection(uint max, uint mode);
+  [DllImport("user32.dll", SetLastError = true)] public static extern bool InjectTouchInput(uint n, [In] Touch[] t);
+  // Fingers side by side: down at (x1,y1), along to (x2,y2), up again.
+  public static void Swipe(int fingers, int x1, int y1, int x2, int y2) {
+    const int steps = 40;
+    for (int k = 0; k <= steps + 1; k++) {
+      var t = new Touch[fingers];
+      int m = Math.Min(Math.Max(k - 3, 0), steps - 8);   // rests at the beginning and at the end
+      for (int i = 0; i < fingers; i++) {
+        t[i].type = 2; t[i].id = (uint)i;
+        t[i].at.X = x1 + (x2 - x1) * m / (steps - 8) + (fingers > 1 ? i * 40 - 20 : 0);
+        t[i].at.Y = y1 + (y2 - y1) * m / (steps - 8);
+        t[i].flags = k == 0 ? 0x10006u : k <= steps ? 0x20006u : 0x40000u;
+      }
+      if (!InjectTouchInput((uint)fingers, t)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+      System.Threading.Thread.Sleep(20);
+    }
+  }
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
 }
 "@
@@ -94,6 +117,7 @@ function Assert-Selected([int]$Want, [string]$Step) {
     "ok dragging, ${Step}: $got"
 }
 
+if (-not [Win]::InitializeTouchInjection(5, 3)) { throw "no touch input: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
 foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
     [void][Win]::MoveWindow($h, 0, 0, $size[1], $size[2], $true); [void][Win]::SetForegroundWindow($h)
     $n = 0
@@ -119,6 +143,19 @@ foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
         [Win]::keybd_event($keys[$c[0]], 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 300
         Assert-Selected $c[3] "$($c[0]) + click"
     }
+    Press "Fertig"
+    $a1 = Get-Middle 1 2; $b1 = Get-Middle 2 4
+    [Win]::Swipe(2, $a1[0], $a1[1], $b1[0], $b1[1]); Start-Sleep -Milliseconds 700
+    Assert-Selected 11 "two fingers"
+    Save-Shot "windows-$($size[0])-zwei-finger"
+    $a1 = Get-Middle 1 3; $b1 = Get-Middle 1 8
+    [Win]::Swipe(2, $a1[0], $a1[1], $b1[0], $b1[1]); Start-Sleep -Milliseconds 700
+    Assert-Selected 5 "two fingers, taken out"
+    $a1 = Get-Middle 5 3; $top = (Get-Middle 1 1)[1]
+    [Win]::Swipe(1, $a1[0], $a1[1], $a1[0], $a1[1] - 150); Start-Sleep -Milliseconds 1500
+    if ((Get-Middle 1 1)[1] -gt $top - 60) { throw "one finger did not scroll" }
+    Assert-Selected 5 "one finger scrolls"
+    [Win]::Swipe(1, $a1[0], $a1[1] - 150, $a1[0], $a1[1] + 150); Start-Sleep -Milliseconds 1500
     Press "Fertig"
     $r = New-Object Win+R; [void][Win]::GetWindowRect($h, [ref]$r)
     $from = Get-Middle 1 1

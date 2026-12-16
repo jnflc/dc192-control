@@ -1,6 +1,6 @@
 import XCTest
 
-/// Selecting scenes on the page "Alle Szenen" by dragging with two fingers.
+/// Selecting scenes on the page "Alle Szenen": two fingers, and on the iPad also mouse and keyboard.
 final class SelectionTests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -60,5 +60,29 @@ final class SelectionTests: XCTestCase {
         selected(n, "6-scrolled-along")
         XCTAssertGreaterThan(n, 150)
         XCTAssertFalse(tile(1, 1).isHittable)
+    }
+
+    func testMouse() throws {
+        try XCTSkipUnless(XCUIDevice.shared.supportsPointerInteraction, "no pointer on the iPhone")
+        tile(1, 2).click(forDuration: 0.1, thenDragTo: tile(2, 4))
+        selected(11, "m1-mouse-drag")
+        app.buttons["Fertig"].tap()
+        XCUIElement.perform(withKeyModifiers: .command) { tile(2, 1).click() }
+        selected(1, "m2-cmd-click")
+        XCUIElement.perform(withKeyModifiers: .shift) { tile(3, 3).click() }
+        selected(11, "m3-shift-click")
+    }
+
+    func testKeyboard() throws {
+        try XCTSkipUnless(XCUIDevice.shared.supportsPointerInteraction, "iPad only")
+        drag(middle(tile(1, 2)), middle(tile(1, 4)))
+        selected(3, "k1-selected")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssert(app.buttons["Auswählen"].waitForExistence(timeout: 3))
+        drag(middle(tile(1, 2)), middle(tile(1, 4)))
+        app.typeKey("c", modifierFlags: .command)
+        XCTAssert(app.staticTexts["Tippe auf die Szene, ab der die 3 Szenen eingefügt werden."].waitForExistence(timeout: 3))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssert(app.buttons["Auswählen"].waitForExistence(timeout: 3))
     }
 }

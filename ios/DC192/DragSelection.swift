@@ -32,10 +32,15 @@ struct DragSelection {
     }
 }
 
-/// Goes behind the content of a ScrollView and reports drags with two fingers; one finger still scrolls.
+/// Keys held during the last touch or click.
+final class HeldKeys { var flags: UIKeyModifierFlags = [] }
+
+/// Goes behind the content of a ScrollView and reports drags with two fingers, or with the button of a mouse or trackpad held.
+/// One finger and the scroll wheel still scroll.
 /// Near the upper or lower edge the page scrolls along.
-struct TwoFingerDrag: UIViewRepresentable {
+struct SelectionDrag: UIViewRepresentable {
     var enabled: Bool
+    let keys: HeldKeys
     /// Position and size of the content.
     let began: (CGPoint, CGSize) -> Void
     let moved: (CGPoint, CGSize) -> Void
@@ -45,15 +50,18 @@ struct TwoFingerDrag: UIViewRepresentable {
     func updateUIView(_ v: Probe, context: Context) {
         v.began = began
         v.moved = moved
-        v.pan.isEnabled = enabled
+        v.keys = keys
+        v.pans.forEach { $0.isEnabled = enabled }
     }
 
     static func dismantleUIView(_ v: Probe, coordinator: ()) { v.detach() }
 
-    final class Probe: UIView {
+    final class Probe: UIView, UIGestureRecognizerDelegate {
+        var keys: HeldKeys?
         var began: ((CGPoint, CGSize) -> Void)?
         var moved: ((CGPoint, CGSize) -> Void)?
-        private(set) lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(panned))
+        /// Two fingers; mouse or trackpad.
+        let pans = [UIPanGestureRecognizer(), UIPanGestureRecognizer()]
         private weak var scroll: UIScrollView?
         private var link: CADisplayLink?
         /// Last position in the window: while the page scrolls, the fingers may rest.
@@ -62,8 +70,13 @@ struct TwoFingerDrag: UIViewRepresentable {
         override init(frame: CGRect) {
             super.init(frame: frame)
             isUserInteractionEnabled = false
-            pan.minimumNumberOfTouches = 2
-            pan.maximumNumberOfTouches = 2
+            for (pan, touches, type) in [(pans[0], 2, UITouch.TouchType.direct), (pans[1], 1, .indirectPointer)] {
+                pan.minimumNumberOfTouches = touches
+                pan.maximumNumberOfTouches = touches
+                pan.allowedTouchTypes = [NSNumber(value: type.rawValue)]
+                pan.addTarget(self, action: #selector(panned))
+                pan.delegate = self
+            }
         }
 
         required init?(coder: NSCoder) { fatalError() }
@@ -77,12 +90,13 @@ struct TwoFingerDrag: UIViewRepresentable {
             guard let found = v as? UIScrollView else { return }
             scroll = found
             found.panGestureRecognizer.maximumNumberOfTouches = 1
-            found.addGestureRecognizer(pan)
+            found.panGestureRecognizer.allowedTouchTypes = [UITouch.TouchType.direct, .pencil].map { NSNumber(value: $0.rawValue) }
+            pans.forEach(found.addGestureRecognizer)
         }
 
         func detach() {
             stop()
-            scroll?.removeGestureRecognizer(pan)
+            pans.forEach { scroll?.removeGestureRecognizer($0) }
             scroll = nil
         }
 
@@ -91,7 +105,12 @@ struct TwoFingerDrag: UIViewRepresentable {
             link = nil
         }
 
-        @objc private func panned() {
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+            keys?.flags = event.modifierFlags
+            return true
+        }
+
+        @objc private func panned(_ pan: UIPanGestureRecognizer) {
             switch pan.state {
             case .began:
                 finger = pan.location(in: nil)
@@ -101,7 +120,7 @@ struct TwoFingerDrag: UIViewRepresentable {
                 link = CADisplayLink(target: self, selector: #selector(tick))
                 link?.add(to: .main, forMode: .common)
             case .changed:
-                guard pan.numberOfTouches == 2 else { return }   // lifting one finger moves the middle
+                guard pan.numberOfTouches == pan.minimumNumberOfTouches else { return }   // lifting one finger moves the middle
                 finger = pan.location(in: nil)
                 report()
             default:
