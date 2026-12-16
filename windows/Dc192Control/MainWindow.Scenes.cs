@@ -302,13 +302,13 @@ public sealed partial class MainWindow
     private void BuildOverviewDrag()
     {
         // The tiles handle the pointer themselves, so listen to handled events too. Touch is left to scrolling.
-        OverviewRows.AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) =>
+        OverviewRows.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
             var p = e.GetCurrentPoint(OverviewRows);
             if (_placing || e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch || !p.Properties.IsLeftButtonPressed || p.Position.X < OverviewLabel) return;
             _dragStart = SceneAt(p.Position.X, p.Position.Y);
         }), true);
-        OverviewRows.AddHandler(PointerMovedEvent, new PointerEventHandler((_, e) =>
+        OverviewRows.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) =>
         {
             if (_dragStart == null) return;
             var p = e.GetCurrentPoint(OverviewScroll);
@@ -316,8 +316,8 @@ public sealed partial class MainWindow
             (_dragX, _dragY) = (p.Position.X, p.Position.Y);
             DragSelect();
         }), true);
-        OverviewRows.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => EndDrag()), true);
-        OverviewRows.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => EndDrag()), true);
+        OverviewRows.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => EndDrag()), true);
+        OverviewRows.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) => EndDrag()), true);
     }
 
     private void DragSelect()

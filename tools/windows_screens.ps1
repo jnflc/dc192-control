@@ -63,6 +63,36 @@ function Press([string]$Name, [switch]$Toggle) {
     throw "button $Name not found"
 }
 
+function Find-Tile([int]$Bank, [int]$Scene) {
+    foreach ($n in "Bank $Bank · Szene $Scene", "Bank $Bank · Szene $Scene, leer") {
+        $e = $A::FromHandle($h).FindFirst($sub, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $n)))
+        if ($e) { return $e }
+    }
+    throw "scene $Bank/$Scene not found"
+}
+function Get-Middle([int]$Bank, [int]$Scene) { $q = (Find-Tile $Bank $Scene).Current.BoundingRectangle; , @([int]($q.X + $q.Width / 2), [int]($q.Y + $q.Height / 2)) }
+# A real drag with the left mouse button along the points, resting on the last one.
+function Move-Mouse([object[]]$Points, [int]$Rest = 100) {
+    $f = $Points[0]
+    [void][Win]::SetCursorPos($f[0], $f[1]); Start-Sleep -Milliseconds 300
+    [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100
+    foreach ($t in $Points | Select-Object -Skip 1) {
+        foreach ($k in 1..20) { [void][Win]::SetCursorPos([int]($f[0] + ($t[0] - $f[0]) * $k / 20), [int]($f[1] + ($t[1] - $f[1]) * $k / 20)); Start-Sleep -Milliseconds 15 }
+        $f = $t
+    }
+    Start-Sleep -Milliseconds $Rest
+    [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700
+}
+function Get-Selected {
+    foreach ($e in $A::FromHandle($h).FindAll($sub, [System.Windows.Automation.Condition]::TrueCondition)) { if ($e.Current.Name -match '^(\d+) ausgewählt$') { return [int]$Matches[1] } }
+    return 0
+}
+function Assert-Selected([int]$Want, [string]$Step) {
+    $got = Get-Selected
+    if ($got -ne $Want) { throw "dragging, ${Step}: $got selected instead of $Want" }
+    "ok dragging, ${Step}: $got"
+}
+
 foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
     [void][Win]::MoveWindow($h, 0, 0, $size[1], $size[2], $true); [void][Win]::SetForegroundWindow($h)
     $n = 0
@@ -73,6 +103,22 @@ foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
     Open-Page "Szenen"
     Press "Alle Szenen"
     Save-Shot "windows-$($size[0])-alle-szenen"
+    Move-Mouse (Get-Middle 1 2), (Get-Middle 2 4)
+    Assert-Selected 11 "from nothing"
+    Save-Shot "windows-$($size[0])-ziehen"
+    Move-Mouse (Get-Middle 3 1), (Get-Middle 3 6), (Get-Middle 3 1)
+    Assert-Selected 12 "turned back to the start"
+    Move-Mouse (Get-Middle 1 3), (Get-Middle 1 8)
+    Assert-Selected 6 "taken out"
+    Press "Fertig"
+    $r = New-Object Win+R; [void][Win]::GetWindowRect($h, [ref]$r)
+    $from = Get-Middle 1 1
+    Move-Mouse $from, @($from[0], ($r.B - 25)) 4000
+    $n2 = Get-Selected
+    if ($n2 -lt 120) { throw "dragging: the page did not scroll along ($n2 selected)" }
+    "ok dragging, scrolled along: $n2"
+    Save-Shot "windows-$($size[0])-ziehen-rand"
+    Press "Fertig"
     Press "Auswählen"
     foreach ($s in 2, 3, 4) { Press "Bank 1 · Szene $s" -Toggle }
     Save-Shot "windows-$($size[0])-auswahl"
