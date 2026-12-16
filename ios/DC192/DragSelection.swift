@@ -35,10 +35,12 @@ struct DragSelection {
 /// Keys held during the last touch or click.
 final class HeldKeys { var flags: UIKeyModifierFlags = [] }
 
-/// Never recognizes anything itself: as soon as a second finger is down, it keeps the page from scrolling until all are up.
-/// Limiting the scroll gesture to one touch is not enough, it would simply go on with the first finger and win quick drags.
+/// Never recognizes anything itself: as soon as a second finger is down, two fingers belong to the selection. Until all are up,
+/// it switches off the other drags: scrolling, and swiping back to the previous page, which would win quick drags.
 final class SecondFingerGate: UIGestureRecognizer {
     weak var scroll: UIScrollView?
+    var mine: [UIGestureRecognizer] = []
+    private var off: [UIGestureRecognizer] = []
 
     override init(target: Any?, action: Selector?) {
         super.init(target: target, action: action)
@@ -48,8 +50,13 @@ final class SecondFingerGate: UIGestureRecognizer {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let pan = scroll?.panGestureRecognizer, numberOfTouches > 1, pan.state == .possible else { return }
-        pan.isEnabled = false
+        guard numberOfTouches > 1, off.isEmpty else { return }
+        var v: UIView? = scroll
+        while let view = v {
+            off += (view.gestureRecognizers ?? []).filter { g in g is UIPanGestureRecognizer && g.isEnabled && !mine.contains { $0 === g } }
+            v = view.superview
+        }
+        off.forEach { $0.isEnabled = false }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish(event) }
@@ -60,13 +67,16 @@ final class SecondFingerGate: UIGestureRecognizer {
         if !down { state = .failed }
     }
 
-    // Also called when the selection has begun; switched on again, the scroll gesture ignores fingers that are already down.
+    // Also called when the selection has begun; switched on again, the others ignore fingers that are already down.
     override func reset() {
         super.reset()
         release()
     }
 
-    func release() { scroll?.panGestureRecognizer.isEnabled = true }
+    func release() {
+        off.forEach { $0.isEnabled = true }
+        off = []
+    }
 }
 
 /// Goes behind the content of a ScrollView and reports drags with two fingers, or with the button of a mouse or trackpad held.
@@ -75,6 +85,8 @@ final class SecondFingerGate: UIGestureRecognizer {
 struct SelectionDrag: UIViewRepresentable {
     var enabled: Bool
     let keys: HeldKeys
+    let escape: () -> Void
+    let delete: () -> Void
     /// Position and size of the content.
     let began: (CGPoint, CGSize) -> Void
     let moved: (CGPoint, CGSize) -> Void
@@ -85,6 +97,8 @@ struct SelectionDrag: UIViewRepresentable {
         v.began = began
         v.moved = moved
         v.keys = keys
+        v.escape = escape
+        v.delete = delete
         v.pans.forEach { $0.isEnabled = enabled }
         v.gate.isEnabled = enabled
     }
@@ -92,6 +106,8 @@ struct SelectionDrag: UIViewRepresentable {
     static func dismantleUIView(_ v: Probe, coordinator: ()) { v.detach() }
 
     final class Probe: UIView, UIGestureRecognizerDelegate {
+        var escape: (() -> Void)?
+        var delete: (() -> Void)?
         var keys: HeldKeys?
         var began: ((CGPoint, CGSize) -> Void)?
         var moved: ((CGPoint, CGSize) -> Void)?
@@ -129,8 +145,20 @@ struct SelectionDrag: UIViewRepresentable {
             found.panGestureRecognizer.allowedTouchTypes = [UITouch.TouchType.direct, .pencil].map { NSNumber(value: $0.rawValue) }
             pans.forEach(found.addGestureRecognizer)
             gate.scroll = found
+            gate.mine = pans
             found.addGestureRecognizer(gate)
+            becomeFirstResponder()
         }
+
+        // SwiftUI does not deliver these two keys to its buttons.
+        override var canBecomeFirstResponder: Bool { true }
+        override var keyCommands: [UIKeyCommand]? {
+            [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(pressedEscape)),
+             UIKeyCommand(input: UIKeyCommand.inputDelete, modifierFlags: [], action: #selector(pressedDelete)),
+             UIKeyCommand(input: "\u{8}", modifierFlags: [], action: #selector(pressedDelete))].map { $0.wantsPriorityOverSystemBehavior = true; return $0 }
+        }
+        @objc private func pressedEscape() { escape?() }
+        @objc private func pressedDelete() { delete?() }
 
         func detach() {
             stop()
@@ -148,6 +176,11 @@ struct SelectionDrag: UIViewRepresentable {
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
             keys?.flags = event.modifierFlags
             return true
+        }
+
+        // A scroll that the first finger has already begun must not rule the selection out; the gate ends it.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            g === pans[0] && other === scroll?.panGestureRecognizer
         }
 
         @objc private func panned(_ pan: UIPanGestureRecognizer) {

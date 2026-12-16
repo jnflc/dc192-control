@@ -90,6 +90,10 @@ final class SelectionTests: XCTestCase {
         XCTAssert(app.buttons["Fertig"].waitForExistence(timeout: 3), "Cmd+A")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssert(app.buttons["Auswählen"].waitForExistence(timeout: 3), "Esc while selecting")
+        if app.buttons["Fertig"].exists { app.buttons["Fertig"].tap() }
+        drag(middle(tile(9, 2)), middle(tile(9, 4)))
+        app.typeKey(.delete, modifierFlags: [])
+        XCTAssert(app.staticTexts["Schon leer."].waitForExistence(timeout: 3), "Delete")
     }
 
     /// As fast as possible: scrolling must never win against two fingers.

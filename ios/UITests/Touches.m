@@ -15,7 +15,7 @@
 BOOL DragTwoFingers(NSArray<NSValue *> *points, double rest, NSError **error) {
     XCSynthesizedEventRecord *record = [[NSClassFromString(@"XCSynthesizedEventRecord") alloc] initWithName:@"two fingers"];
     for (int finger = 0; finger < 2; finger++) {
-        double dx = finger ? 22 : -22, t = finger * 0.03;   // real fingers never land at the same moment
+        double dx = finger ? 15 : -15, t = finger * 0.03;   // real fingers never land at the same moment
         CGPoint p = points[0].CGPointValue;
         XCPointerEventPath *path = [[NSClassFromString(@"XCPointerEventPath") alloc] initForTouchAtPoint:CGPointMake(p.x + dx, p.y) offset:t];
         t = 0.1;
