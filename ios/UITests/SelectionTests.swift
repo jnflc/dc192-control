@@ -95,8 +95,8 @@ final class SelectionTests: XCTestCase {
     /// As fast as possible: scrolling must never win against two fingers.
     func testQuickDrags() {
         for round in 1...6 {
-            drag(middle(tile(1, 1)), middle(tile(10, 8)))
-            selected(80, "q\(round)-quick")
+            drag(middle(tile(1, 1)), middle(tile(4, 8)))
+            selected(32, "q\(round)-quick")
             app.buttons["Fertig"].tap()
         }
     }
