@@ -51,6 +51,10 @@
             </NavigationView.FooterMenuItems>
 
             <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <!-- ================= SCENES ================= -->
                 <Grid x:Name="ScenesPage" Padding="24,12,24,16" RowSpacing="12">
                     <Grid.RowDefinitions>
@@ -474,7 +478,7 @@
                 </ScrollViewer>
 
                 <!-- messages, shown above every page -->
-                <InfoBar x:Name="Info" IsOpen="False" IsClosable="True" VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+                <InfoBar x:Name="Info" Grid.Row="1" IsOpen="False" IsClosable="True" VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
                          MaxWidth="900" Margin="24,0,24,16" Canvas.ZIndex="10"
                          Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}" />
             </Grid>

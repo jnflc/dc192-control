@@ -83,6 +83,7 @@ struct ContentView: View {
     #if DEBUG
     /// Simulator screenshots: DC192_PAGE opens a page directly.
     private func openPageForScreenshot() {
+        if ProcessInfo.processInfo.environment["DC192_UNSENT"] != nil { state.markSynced([UInt8](repeating: 0, count: 65536)) }
         switch ProcessInfo.processInfo.environment["DC192_PAGE"] {
         case "devices": selection = .devices
         case "scenes": selection = .scenes
@@ -248,7 +249,7 @@ struct ScenesView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Kanäle ohne Gerät (\(free.count))").font(.headline)
-                    Text("Für Geräte, die noch nicht angelegt sind").font(.caption).foregroundStyle(.secondary)
+                    Text("Für Geräte, die noch nicht angelegt sind").font(.caption).foregroundStyle(Color(uiColor: .secondaryLabel))
                 }
             }
             .padding(16)
@@ -322,6 +323,8 @@ struct ControlView: View {
     @State private var live = false
     @Environment(\.scenePhase) private var scenePhase
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
     private var destination: MidiEndpoint? { midi.destinations.first { $0.name == destName } }
 
     var body: some View {
@@ -337,11 +340,12 @@ struct ControlView: View {
             Section("Szenen") { grid(count: 8, cols: 8) { Dc192Midi.scene($0) } }
             Section("Chases") { grid(count: 12, cols: 6) { Dc192Midi.chase($0) } }
             Section {
-                HStack {
+                HStack(spacing: 12) {
                     Button("Audio") { send(Dc192Midi.audio) }.buttonStyle(.bordered)
                     Button("Auto") { send(Dc192Midi.auto) }.buttonStyle(.bordered)
                     Button("Blackout") { send(Dc192Midi.blackout) }.buttonStyle(.borderedProminent)
                 }
+                .controlSize(.large)
             } footer: {
                 Text("Ein Chase läuft nur mit „Auto“ von selbst weiter. Das Tempo bestimmt der SPEED-Regler am Pult (bis 10 Minuten je Step).")
             }
@@ -386,9 +390,9 @@ struct ControlView: View {
 
     private func send(_ note: Int) { state.sendNote(note, channel: channel, midi: midi, destination: destination) }
 
-    /// `cols` columns when there is room, fewer (at least 44 pt wide) in narrow windows.
+    /// `cols` wide columns on the iPad, fewer (at least 44 pt wide) in narrow windows.
     private func grid(count: Int, cols: Int, note: @escaping (Int) -> Int) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 6)], spacing: 6) {
+        LazyVGrid(columns: sizeClass == .regular ? Array(repeating: GridItem(.flexible(), spacing: 8), count: cols) : [GridItem(.adaptive(minimum: 44), spacing: 6)], spacing: 8) {
             ForEach(0..<count, id: \.self) { i in
                 Button { send(note(i)) } label: { Text("\(i + 1)").frame(maxWidth: .infinity, minHeight: 36) }
                     .buttonStyle(.bordered)

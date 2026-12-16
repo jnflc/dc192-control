@@ -208,13 +208,18 @@ struct ConsoleView: View {
         }
     }
 
+    /// Not a Label: in a list its icon takes the tint colour and vanishes on the filled button.
+    private func transferLabel(_ text: String, _ icon: String) -> some View {
+        HStack(spacing: 8) { Image(systemName: icon); Text(text).lineLimit(1) }.frame(maxWidth: .infinity)
+    }
+
     @ViewBuilder private var transferButtons: some View {
         Button { state.requestRead() } label: {
-            Label("Vom Pult lesen", systemImage: "arrow.down.circle").lineLimit(1).frame(maxWidth: .infinity)
+            transferLabel("Vom Pult lesen", "arrow.down.circle")
         }
         .buttonStyle(.bordered).controlSize(.large)
         Button { state.requestSend() } label: {
-            Label("An Pult senden", systemImage: "arrow.up.circle").lineLimit(1).frame(maxWidth: .infinity)
+            transferLabel("An Pult senden", "arrow.up.circle")
         }
         .buttonStyle(.borderedProminent).controlSize(.large)
     }

@@ -10,7 +10,7 @@ APP, OUT = sys.argv[1:3]
 BUNDLE, KEY = "de.dc192.control", secrets.token_hex(24)
 PAGES = ["scenes", "devices", "chases", "live", "console", "connection", "help", "send", "nobridge"]
 TARGETS = [("ipad11", ("iPad Pro 11", "iPad Air 11"), PAGES, "light"), ("ipad11-dark", ("iPad Pro 11", "iPad Air 11"), ["scenes", "console"], "dark"),
-           ("iphone", ("iPhone",), ["scenes", "devices", "console", "send"], "light")]
+           ("iphone", ("iPhone 1", "iPhone"), ["scenes", "devices", "console", "send"], "light")]
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -20,7 +20,8 @@ def sim(*a, env=None, check=True):
 
 def launch(page):
     sim("terminate", udid, BUNDLE, check=False)
-    sim("launch", udid, BUNDLE, env={"SIMCTL_CHILD_DC192_MCP_TOKEN": KEY, "SIMCTL_CHILD_DC192_PAGE": page})
+    # the demo data counts as "not yet at the console"
+    sim("launch", udid, BUNDLE, env={"SIMCTL_CHILD_DC192_MCP_TOKEN": KEY, "SIMCTL_CHILD_DC192_PAGE": page, "SIMCTL_CHILD_DC192_UNSENT": "1"})
 
 
 booted = None
@@ -37,5 +38,9 @@ for label, names, pages, look in TARGETS:
     sim("ui", udid, "appearance", look)
     for p in pages:
         launch(p); time.sleep(6)
-        sim("io", udid, "screenshot", f"{OUT}/{label}-{p}.png")
-        print("ok", label, p)
+        for attempt in range(6):  # a freshly booted simulator refuses the first ones
+            r = subprocess.run(["xcrun", "simctl", "io", udid, "screenshot", f"{OUT}/{label}-{p}.png"], capture_output=True, text=True)
+            if r.returncode == 0: break
+            print("retry", label, p, r.stderr.strip()[-200:], flush=True); time.sleep(10)
+        else: raise SystemExit("no screenshot")
+        print("ok", label, p, flush=True)

@@ -23,7 +23,7 @@ Der C3 hat nur eine USB-Buchse. Steckt sie im Pult, gibt es keine Kabelverbindun
 
 ## Funk und Einstellungen
 
-Alle Einstellungen liegen im Flash der Bridge (NVS) und lassen sich aus beiden Apps ändern (Windows: Seite „Verbindung“ → „Bridge-Einstellungen“; iPad: Verbindung → Bridge-Einstellungen), außerdem über die Weboberfläche und die Befehle `CFG`/`SET`. Änderungen gelten nach einem Neustart der Bridge; die Apps starten sie nach dem Speichern selbst neu und verbinden sich wieder.
+Alle Einstellungen liegen im Flash der Bridge (NVS) und lassen sich aus beiden Apps ändern (Windows: Seite „Bridge“; iPad: „Pult“ → „Bridge“ → „Bridge-Einstellungen“), außerdem über die Weboberfläche und die Befehle `CFG`/`SET`. Änderungen gelten nach einem Neustart der Bridge; die Apps starten sie nach dem Speichern selbst neu und verbinden sich wieder.
 
 | Schlüssel | Standard | Bedeutung |
 |---|---|---|

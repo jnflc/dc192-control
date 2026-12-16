@@ -242,6 +242,9 @@ public sealed partial class MainWindow : Window
         if (_appLog.Count > 300) _appLog.RemoveRange(0, _appLog.Count - 300);
     }
 
+    private DispatcherQueueTimer? _infoTimer;
+    private void InfoTimer_Tick(DispatcherQueueTimer sender, object args) => Info.IsOpen = false;
+
     private void ShowInfo(string msg, InfoBarSeverity sev, string? title = null)
     {
         if (sev is InfoBarSeverity.Error or InfoBarSeverity.Warning) AppLog($"{(sev == InfoBarSeverity.Error ? "Fehler" : "Hinweis")}: {(title != null ? title + ": " : "")}{msg}");
@@ -249,6 +252,15 @@ public sealed partial class MainWindow : Window
         Info.Message = msg;
         Info.Severity = sev;
         Info.IsOpen = true;
+        // Plain news disappears by itself; warnings and errors stay until they are closed.
+        _infoTimer ??= DispatcherQueue.CreateTimer();
+        _infoTimer.Stop();
+        if (sev is InfoBarSeverity.Error or InfoBarSeverity.Warning) return;
+        _infoTimer.Interval = TimeSpan.FromSeconds(Math.Max(6, msg.Length / 12.0));
+        _infoTimer.IsRepeating = false;
+        _infoTimer.Tick -= InfoTimer_Tick;
+        _infoTimer.Tick += InfoTimer_Tick;
+        _infoTimer.Start();
     }
 
     // ===================== files =====================

@@ -105,7 +105,7 @@ final class AppState: ObservableObject {
     private static var consoleCopy: URL { URL.applicationSupportDirectory.appendingPathComponent("pultstand.bin") }
     var syncState: SyncState { consoleImage.map { $0 == image.data ? .same : .changed } ?? .unknown }
 
-    private func markSynced(_ bytes: [UInt8]) {
+    func markSynced(_ bytes: [UInt8]) {
         consoleImage = bytes
         try? FileManager.default.createDirectory(at: URL.applicationSupportDirectory, withIntermediateDirectories: true)
         try? Data(bytes).write(to: AppState.consoleCopy, options: .atomic)
