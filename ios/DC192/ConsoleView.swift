@@ -91,10 +91,8 @@ struct ConsoleSheet: View {
                 "Schalter MIDI/DMX auf DMX, Pult ausschalten.",
                 "FIXTURE 2 + FIXTURE 3 + SCENE 2 gedrückt halten und einschalten. Im Display blinkt „rEAd“.",
                 "Hier auf „Jetzt senden“ tippen.",
-            ]) {
-                Label("Ersetzt den ganzen Speicher des Pults: alle Szenen, Chases und Einstellungen. Das Pult hört danach auf MIDI-Kanal \(state.image.midiChannel).",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .symbolRenderingMode(.multicolor)
+            ], warning: "Ersetzt den ganzen Speicher des Pults: alle Szenen, Chases und Einstellungen. Das Pult hört danach auf MIDI-Kanal \(state.image.midiChannel).") {
+                EmptyView()
             } actions: {
                 Button("Abbrechen", role: .cancel) { state.confirmSend = false }.buttonStyle(.bordered).controlSize(.large)
                 Button("Jetzt senden") { state.sendToConsole(); state.confirmSend = false }.mainAction().controlSize(.large)
@@ -107,6 +105,7 @@ struct ConsoleSheet: View {
 private struct StepsSheet<Content: View, Actions: View>: View {
     let title: String
     let steps: [String]
+    var warning: String? = nil
     @ViewBuilder let content: Content
     @ViewBuilder let actions: Actions
 
@@ -114,6 +113,10 @@ private struct StepsSheet<Content: View, Actions: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text(title).font(.title2.bold())
+                // before the steps: on small screens the end of the list is below the edge
+                if let warning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill").symbolRenderingMode(.multicolor)
+                }
                 ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         if steps.count > 1 { Text("\(i + 1)").font(.title3.monospacedDigit().bold()).foregroundStyle(.tint) }
