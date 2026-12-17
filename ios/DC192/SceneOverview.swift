@@ -303,19 +303,22 @@ struct SceneOverview: View {
 
     private var actionBar: some View {
         let chosen = selection.sorted()
+        let narrow = sizeClass != .regular
         return HStack(spacing: 10) {
-            Button("Kopieren") { copy(chosen) }.buttonStyle(.bordered)
-            Menu(sizeClass == .regular ? "Zu Chase hinzufügen" : "Zu Chase") {
+            Button { copy(chosen) } label: { Label("Kopieren", systemImage: "doc.on.doc") }.buttonStyle(.bordered)
+            Menu {
                 ForEach(0..<Dc192Image.chases, id: \.self) { c in
                     Button("Chase \(c + 1) · \(state.chaseSummary(c))") { state.addToChase(c, chosen); finish() }
                 }
             }
+            label: { Label(narrow ? "Zu Chase" : "Zu Chase hinzufügen", systemImage: "repeat") }
             .buttonStyle(.bordered)
             if !state.colorDevices.isEmpty {
-                ColorChooser(title: "Farbe", current: .white) { r, g, b in state.applyColor(state.colorDevices, scenes: chosen, r: r, g: g, b: b) }
+                ColorChooser(title: "Farbe", current: .white, symbol: narrow ? "paintpalette" : nil) { r, g, b in state.applyColor(state.colorDevices, scenes: chosen, r: r, g: g, b: b) }
             }
-            Button("Leeren", role: .destructive) { state.clearScenes(chosen); finish() }.buttonStyle(.bordered)
+            Button(role: .destructive) { state.clearScenes(chosen); finish() } label: { Label("Leeren", systemImage: "trash") }.buttonStyle(.bordered)
         }
+        .labelStyle(BarLabel(narrow: narrow))
         .controlSize(.large)
         .disabled(selection.isEmpty)
         .frame(maxWidth: .infinity)
@@ -362,5 +365,17 @@ struct SceneOverview: View {
         selecting = false
         selection = []
         anchor = nil
+    }
+}
+
+/// Text only on wide screens; on the iPhone a symbol with a small word below, so nothing breaks mid-word.
+struct BarLabel: LabelStyle {
+    let narrow: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        if narrow {
+            VStack(spacing: 2) { configuration.icon; configuration.title.font(.caption2).lineLimit(1) }
+        } else {
+            configuration.title
+        }
     }
 }

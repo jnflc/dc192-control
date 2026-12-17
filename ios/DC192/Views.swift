@@ -240,12 +240,16 @@ struct ColorChooser: View {
     let current: Color
     var compact = false
     var wide = false
+    /// Show only this symbol (narrow bars on the iPhone).
+    var symbol: String? = nil
     let apply: (UInt8, UInt8, UInt8) -> Void
     @State private var show = false
 
     var body: some View {
         Button { show = true } label: {
-            if compact {
+            if let symbol {
+                VStack(spacing: 2) { Image(systemName: symbol); Text(title).font(.caption2).lineLimit(1) }
+            } else if compact {
                 RoundedRectangle(cornerRadius: 5).fill(current)
                     .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.5)))
                     .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22)
