@@ -147,7 +147,7 @@ public sealed partial class MainWindow
     private void UpdateBridgeButtons()
     {
         bool on = _bridge != null;
-        if (_bridgeShown == on) return;
+        if (_bridgeShown == on || _bridgeButtons.Count == 0) return;
         _bridgeShown = on;
         foreach (var b in _bridgeButtons)
         {

@@ -207,7 +207,11 @@ function Click-Item($e, [switch]$Ctrl) {
 }
 function Assert-Text([string]$Text, [string]$Step) {
     $e = $A::FromHandle($h).FindFirst($sub, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $Text)))
-    if (-not $e) { throw "${Step}: '$Text' not shown" }
+    if (-not $e) {
+        Save-Shot "windows-fehler"
+        foreach ($x in $A::FromHandle($h).FindAll($sub, [System.Windows.Automation.Condition]::TrueCondition)) { if ($x.Current.Name -match 'ausgewählt|Gerät') { "  shown: $($x.Current.Name)" } }
+        throw "${Step}: '$Text' not shown"
+    }
     "ok ${Step}"
 }
 function Undo-Key { [Win]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); [Win]::keybd_event(0x5A, 0, 0, [UIntPtr]::Zero); [Win]::keybd_event(0x5A, 0, 2, [UIntPtr]::Zero); [Win]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700 }
@@ -226,6 +230,7 @@ Open-Page "Geräte"
 foreach ($i in 1..3) { Press "Gerät hinzufügen" }
 Press "Auswählen" -Toggle
 $items = Get-Items "DeviceList"
+"devices in the list: $($items.Count)"
 foreach ($e in $items) { $o = $null; if ($e.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$o) -and -not $o.Current.IsSelected) { Click-Item $e } }
 Assert-Text "3 Geräte ausgewählt" "devices, picked like with touch"
 Save-Shot "windows-geraete-auswahl"
