@@ -187,8 +187,7 @@ struct SceneOverview: View {
                     ForEach(0..<Dc192Image.banks, id: \.self) { bankRow($0).id($0) }
                 }
                 .padding(OverviewGrid.padding)
-                .background(SelectionDrag(enabled: !placing, keys: keys, escape: { finish(); placing = false },
-                                          delete: { if selecting && !selection.isEmpty { state.clearScenes(selection.sorted()); finish() } }) { p, size in
+                .background(SelectionDrag(enabled: !placing, keys: keys) { p, size in
                     drag = DragSelection(start: grid.scene(at: p, in: size), before: selection)
                     selecting = true
                 } moved: { p, size in
@@ -206,6 +205,11 @@ struct SceneOverview: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .background { shortcuts }
+        .background {
+            SelectionKeys(escape: { finish(); placing = false },
+                          delete: { if selecting && !selection.isEmpty { state.clearScenes(selection.sorted()); finish() } })
+                .frame(width: 1, height: 1)
+        }
         .safeAreaInset(edge: .top, spacing: 0) { hintBar }
         .safeAreaInset(edge: .bottom, spacing: 0) { if selecting { actionBar } }
         .navigationTitle("Alle Szenen")
@@ -213,7 +217,7 @@ struct SceneOverview: View {
         .toolbar { ConsoleToolbar(state: state) }
     }
 
-    /// Same keys as in the Windows app, for an iPad with a keyboard. Esc and Delete: see SelectionDrag.
+    /// Same keys as in the Windows app, for an iPad with a keyboard. Esc and Delete: see SelectionKeys.
     /// Not at the visible buttons: their shortcuts may run with an outdated selection.
     private var shortcuts: some View {
         Group {

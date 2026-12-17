@@ -87,8 +87,6 @@ final class SecondFingerGate: UIGestureRecognizer {
 struct SelectionDrag: UIViewRepresentable {
     var enabled: Bool
     let keys: HeldKeys
-    let escape: () -> Void
-    let delete: () -> Void
     /// Position and size of the content.
     let began: (CGPoint, CGSize) -> Void
     let moved: (CGPoint, CGSize) -> Void
@@ -99,8 +97,6 @@ struct SelectionDrag: UIViewRepresentable {
         v.began = began
         v.moved = moved
         v.keys = keys
-        v.escape = escape
-        v.delete = delete
         v.pans.forEach { $0.isEnabled = enabled }
         v.gate.isEnabled = enabled
     }
@@ -108,8 +104,6 @@ struct SelectionDrag: UIViewRepresentable {
     static func dismantleUIView(_ v: Probe, coordinator: ()) { v.detach() }
 
     final class Probe: UIView, UIGestureRecognizerDelegate {
-        var escape: (() -> Void)?
-        var delete: (() -> Void)?
         var keys: HeldKeys?
         var began: ((CGPoint, CGSize) -> Void)?
         var moved: ((CGPoint, CGSize) -> Void)?
@@ -149,18 +143,7 @@ struct SelectionDrag: UIViewRepresentable {
             gate.scroll = found
             gate.mine = pans
             found.addGestureRecognizer(gate)
-            becomeFirstResponder()
         }
-
-        // SwiftUI does not deliver these two keys to its buttons.
-        override var canBecomeFirstResponder: Bool { true }
-        override var keyCommands: [UIKeyCommand]? {
-            [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(pressedEscape)),
-             UIKeyCommand(input: UIKeyCommand.inputDelete, modifierFlags: [], action: #selector(pressedDelete)),
-             UIKeyCommand(input: "\u{8}", modifierFlags: [], action: #selector(pressedDelete))].map { $0.wantsPriorityOverSystemBehavior = true; return $0 }
-        }
-        @objc private func pressedEscape() { escape?() }
-        @objc private func pressedDelete() { delete?() }
 
         func detach() {
             stop()
@@ -217,6 +200,47 @@ struct SelectionDrag: UIViewRepresentable {
             guard to != s.contentOffset.y else { return }
             s.contentOffset.y = to
             report()
+        }
+    }
+}
+
+/// Esc and Delete. SwiftUI does not deliver these two to its buttons, so a view of its own listens for them.
+struct SelectionKeys: UIViewRepresentable {
+    let escape: () -> Void
+    let delete: () -> Void
+
+    func makeUIView(context: Context) -> Listener { Listener() }
+
+    func updateUIView(_ v: Listener, context: Context) {
+        v.escape = escape
+        v.delete = delete
+        v.listen()
+    }
+
+    final class Listener: UIView {
+        var escape: (() -> Void)?
+        var delete: (() -> Void)?
+
+        override var canBecomeFirstResponder: Bool { true }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            listen()
+        }
+
+        func listen() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window, !isFirstResponder, window.rootViewController?.presentedViewController == nil else { return }
+                becomeFirstResponder()
+            }
+        }
+
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            switch presses.first?.key?.keyCode {
+            case .keyboardEscape: escape?()
+            case .keyboardDeleteOrBackspace, .keyboardDeleteForward: delete?()
+            default: super.pressesBegan(presses, with: event)
+            }
         }
     }
 }
