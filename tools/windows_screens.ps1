@@ -232,7 +232,7 @@ Press "Auswählen" -Toggle
 $items = Get-Items "DeviceList"
 "devices in the list: $($items.Count)"
 foreach ($e in $items) { $o = $null; if ($e.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$o) -and -not $o.Current.IsSelected) { Click-Item $e } }
-Assert-Text "3 Geräte ausgewählt" "devices, picked like with touch"
+Assert-Text "$($items.Count) Geräte ausgewählt" "devices, picked like with touch"
 Save-Shot "windows-geraete-auswahl"
 Press "Löschen"
 Save-Shot "windows-geraete-geloescht"
