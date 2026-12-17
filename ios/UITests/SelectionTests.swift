@@ -84,11 +84,12 @@ final class SelectionTests: XCTestCase {
     func testKeyboard() throws {
         try XCTSkipUnless(XCUIDevice.shared.supportsPointerInteraction, "iPad only")
         continueAfterFailure = true   // one report about all keys
+        // Shift with Esc and Delete: without a modifier, XCTest sends no real key press.
         drag(middle(tile(1, 2)), middle(tile(1, 4)))
         selected(3, "k1-selected")
         app.typeKey("c", modifierFlags: .command)
         XCTAssert(app.staticTexts["Tippe auf die Szene, ab der die 3 Szenen eingefügt werden."].waitForExistence(timeout: 3), "Cmd+C")
-        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: .shift)
         XCTAssert(app.buttons["Auswählen"].waitForExistence(timeout: 3), "Esc after copying")
         if app.buttons["Abbrechen"].exists { app.buttons["Abbrechen"].tap() }
         app.typeKey("v", modifierFlags: .command)
@@ -96,11 +97,11 @@ final class SelectionTests: XCTestCase {
         if app.buttons["Abbrechen"].exists { app.buttons["Abbrechen"].tap() }
         app.typeKey("a", modifierFlags: .command)
         XCTAssert(app.buttons["Fertig"].waitForExistence(timeout: 3), "Cmd+A")
-        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: .shift)
         XCTAssert(app.buttons["Auswählen"].waitForExistence(timeout: 3), "Esc while selecting")
         if app.buttons["Fertig"].exists { app.buttons["Fertig"].tap() }
         drag(middle(tile(9, 2)), middle(tile(9, 4)))
-        app.typeKey(.delete, modifierFlags: [])
+        app.typeKey(.delete, modifierFlags: .shift)
         XCTAssert(app.staticTexts["Schon leer."].waitForExistence(timeout: 3), "Delete")
     }
 
