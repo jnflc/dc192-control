@@ -207,7 +207,7 @@ function Click-Item($e, [switch]$Ctrl) {
 }
 function Assert-Text([string]$Text, [string]$Step) {
     $e = $A::FromHandle($h).FindFirst($sub, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $Text)))
-    if (-not $e) { throw "${Step}: „$Text“ not shown" }
+    if (-not $e) { throw "${Step}: '$Text' not shown" }
     "ok ${Step}"
 }
 function Undo-Key { [Win]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); [Win]::keybd_event(0x5A, 0, 0, [UIntPtr]::Zero); [Win]::keybd_event(0x5A, 0, 2, [UIntPtr]::Zero); [Win]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700 }
