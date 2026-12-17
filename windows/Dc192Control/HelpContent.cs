@@ -50,7 +50,7 @@ Achtung: Schreiben ersetzt den gesamten Pult-Speicher. Vorher lesen = Sicherung.
 • Menü „…“ der Karte: „Licht voll an“ stellt Farb-, Helligkeits- und unbenannte Kanäle auf 255 (Strobe, Schalter und Auswahl bleiben). „Alles aus“ setzt alles auf 0 und Schalter auf ihren Aus-Wert.
 • Wiederholt sich eine Farbe in der Belegung (z. B. LED-Leiste „RGBWRGBW…“), beginnt ein neues Segment. Jedes Segment hat ein eigenes Farbfeld; „Farbe für alle N Segmente“ färbt das ganze Gerät.
 • „Einzelne Kanäle“ klappt alle Kanäle des Geräts als Regler auf. Kanäle, die zu keinem Gerät gehören, stehen unten unter „Kanäle ohne Gerät“.
-• „Farbe für alle Geräte“ färbt alle Geräte mit Farbkanälen in der aktuellen Szene gleich.
+• „Farbe für alle Geräte“ färbt alle Geräte mit Farbkanälen in der aktuellen Szene gleich. Für mehrere Szenen auf einmal: „Alle Szenen“ → auswählen → „Farbe“.
 
 # Chases
 • Ein Chase ist eine Liste von Verweisen auf Szenen (bis 240 Steps). Ändert man eine Szene, ändern sich alle Steps, die auf sie zeigen.

@@ -47,6 +47,17 @@ final class AppState: ObservableObject {
         image.setScene(sceneIndex, s)
     }
 
+    /// The same colour in several scenes at once.
+    func applyColor(_ devs: [Device], scenes: [Int], r: UInt8, g: UInt8, b: UInt8) {
+        var img = image
+        for i in scenes {
+            var s = img.scene(i)
+            for d in devs { FixtureProfile.apply(&s, base: d.base, roles: d.roles, r: r, g: g, b: b) }
+            img.setScene(i, s)
+        }
+        image = img
+    }
+
     func applyColor(_ d: Device, segment: [Int], r: UInt8, g: UInt8, b: UInt8) {
         var s = image.scene(sceneIndex)
         FixtureProfile.apply(&s, base: d.base, roles: d.roles, segments: [segment], r: r, g: g, b: b)

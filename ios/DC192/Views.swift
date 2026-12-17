@@ -297,6 +297,8 @@ struct ControlView: View {
     @AppStorage("midiDest") private var destName = ""
     @State private var sourceName = ""
     @State private var live = false
+    /// The bank last chosen here; the console itself does not tell which one is active.
+    @State private var liveBank = 0
     @Environment(\.scenePhase) private var scenePhase
 
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -313,17 +315,20 @@ struct ControlView: View {
             }
             Section {
                 HStack(spacing: 12) {
-                    Button { send(Dc192Midi.blackout) } label: { Text("Blackout").bold().lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity) }
-                        .buttonStyle(.borderedProminent).tint(Color(red: 0.77, green: 0.17, blue: 0.11))
                     Button { send(Dc192Midi.auto) } label: { Text("Auto").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
                     Button { send(Dc192Midi.audio) } label: { Text("Audio").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                    Divider().frame(height: 30).padding(.horizontal, 8)
+                    Button { send(Dc192Midi.blackout) } label: { Text("Blackout").bold().lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent).tint(Color(red: 0.77, green: 0.17, blue: 0.11))
                 }
                 .controlSize(.large)
             } footer: {
                 Text("Blackout und Auto schalten um: noch einmal drücken hebt es auf. Nach dem Einschalten des Pults ist Blackout an und Auto aus. Ein Chase läuft nur mit „Auto“ von selbst weiter, das Tempo bestimmt der SPEED-Regler (bis 10 Minuten je Step).")
             }
-            Section("Bänke") { grid(count: 30, cols: 10) { Dc192Midi.bank($0) } }
-            Section("Szenen") { grid(count: 8, cols: 8) { Dc192Midi.scene($0) } }
+            Section("Bänke") { grid(count: 30, cols: 10, chosen: liveBank, tapped: { liveBank = $0 }) { Dc192Midi.bank($0) } }
+            Section {
+                grid(count: 8, cols: 8, colors: { state.image.isRecorded(Dc192Image.sceneIndex(bank: liveBank, scene: $0)) ? state.previewColors(Dc192Image.sceneIndex(bank: liveBank, scene: $0)) : [] }) { Dc192Midi.scene($0) }
+            } header: { Text("Szenen · Bank \(liveBank + 1)") } footer: { Text("Die Farben zeigen den Stand in der App, für die zuletzt hier gewählte Bank.") }
             Section("Chases") { grid(count: 12, cols: 6) { Dc192Midi.chase($0) } }
             Section {
                 Picker("Ausgang", selection: $destName) {
@@ -367,11 +372,23 @@ struct ControlView: View {
     private func send(_ note: Int) { state.sendNote(note, channel: channel, midi: midi, destination: destination) }
 
     /// `cols` wide columns on the iPad, fewer (at least 44 pt wide) in narrow windows.
-    private func grid(count: Int, cols: Int, note: @escaping (Int) -> Int) -> some View {
+    private func grid(count: Int, cols: Int, chosen: Int? = nil, tapped: ((Int) -> Void)? = nil, colors: ((Int) -> [Color])? = nil,
+                      note: @escaping (Int) -> Int) -> some View {
         LazyVGrid(columns: sizeClass == .regular ? Array(repeating: GridItem(.flexible(), spacing: 8), count: cols) : [GridItem(.adaptive(minimum: 44), spacing: 6)], spacing: 8) {
             ForEach(0..<count, id: \.self) { i in
-                Button { send(note(i)) } label: { Text("\(i + 1)").frame(maxWidth: .infinity, minHeight: 36) }
-                    .buttonStyle(.bordered)
+                Button { send(note(i)); tapped?(i) } label: {
+                    VStack(spacing: 4) {
+                        Text("\(i + 1)")
+                        if let colors {
+                            let c = colors(i)
+                            if c.isEmpty { Text("leer").font(.caption2).foregroundStyle(.secondary) } else { ColorChips(colors: c).frame(height: 10) }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .buttonStyle(.bordered)
+                .tint(i == chosen ? .accentColor : nil)
+                .background(i == chosen ? Color.accentColor.opacity(0.2) : .clear, in: .rect(cornerRadius: 8))
             }
         }
         .padding(.vertical, 4)

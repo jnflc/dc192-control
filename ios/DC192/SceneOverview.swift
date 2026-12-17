@@ -311,6 +311,9 @@ struct SceneOverview: View {
                 }
             }
             .buttonStyle(.bordered)
+            if !state.colorDevices.isEmpty {
+                ColorChooser(title: "Farbe", current: .white) { r, g, b in state.applyColor(state.colorDevices, scenes: chosen, r: r, g: g, b: b) }
+            }
             Button("Leeren", role: .destructive) { state.clearScenes(chosen); finish() }.buttonStyle(.bordered)
         }
         .controlSize(.large)

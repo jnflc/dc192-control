@@ -997,9 +997,52 @@ public sealed partial class MainWindow : Window
     // ===================== live control (MIDI) =====================
     private void BuildControlPage()
     {
-        for (int i = 0; i < 30; i++) BankGrid.Children.Add(MakeNoteButton($"{i + 1}", Dc192Midi.Bank(i)));
+        for (int i = 0; i < 30; i++)
+        {
+            var b = MakeNoteButton($"{i + 1}", Dc192Midi.Bank(i));
+            int bank = i;
+            b.Click += (_, _) => { _liveBank = bank; ShowLiveScenes(); };
+            BankGrid.Children.Add(b);
+        }
         for (int i = 0; i < 8; i++) SceneGrid.Children.Add(MakeNoteButton($"{i + 1}", Dc192Midi.Scene(i)));
+        ShowLiveScenes();
+        var colorFlyout = MakeColorFlyout(() => Colors.White, col =>
+        {
+            var img = new Dc192Image(_img.Data);
+            foreach (int s in Selected)
+            {
+                var v = img.GetScene(s);
+                foreach (var d in _devices.Where(d => FixtureProfile.HasColor(d.Roles))) FixtureProfile.ApplyColor(v, d.Base, d.Roles, col.R, col.G, col.B);
+                img.SetScene(s, v);
+            }
+            ReplaceImage(img);   // quick changes in a row are one step for "Rückgängig"
+            RefreshOverview();
+        });
+        colorFlyout.Opening += (_, _) => NewUndoStep();
+        OverviewColor.Flyout = colorFlyout;
         for (int i = 0; i < 12; i++) ChaseGrid.Children.Add(MakeNoteButton($"{i + 1}", Dc192Midi.Chase(i)));
+    }
+
+    /// <summary>The bank last chosen here; the console itself does not tell which one is active.</summary>
+    private int _liveBank;
+
+    /// <summary>Scene buttons with the colours of the chosen bank, as stored in this app.</summary>
+    private void ShowLiveScenes()
+    {
+        LiveSceneTitle.Text = $"Szenen · Bank {_liveBank + 1}";
+        for (int i = 0; i < BankGrid.Children.Count; i++)
+        {
+            var b = (Button)BankGrid.Children[i];
+            if (i == _liveBank) b.Style = (Style)Application.Current.Resources["AccentButtonStyle"]; else b.ClearValue(FrameworkElement.StyleProperty);
+        }
+        for (int i = 0; i < SceneGrid.Children.Count; i++)
+        {
+            int s = Dc192Image.SceneIndex(_liveBank, i);
+            var p = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
+            p.Children.Add(new TextBlock { Text = $"{i + 1}", HorizontalAlignment = HorizontalAlignment.Center });
+            p.Children.Add(_img.IsRecorded(s) ? ColorChips(PreviewColors(s)) : new TextBlock { Text = "leer", FontSize = 11, Opacity = 0.6, HorizontalAlignment = HorizontalAlignment.Center });
+            ((Button)SceneGrid.Children[i]).Content = p;
+        }
     }
 
     private Button MakeNoteButton(string text, int note)
@@ -1143,7 +1186,7 @@ public sealed partial class MainWindow : Window
         ScenesPage.Visibility = tag == "scenes" ? Visibility.Visible : Visibility.Collapsed;
         OverviewPage.Visibility = Visibility.Collapsed;
         ControlPage.Visibility = tag == "control" ? Visibility.Visible : Visibility.Collapsed;
-        if (tag == "control") _ = KeepLiveLoopAsync();
+        if (tag == "control") { ShowLiveScenes(); _ = KeepLiveLoopAsync(); }
         DevicesPage.Visibility = tag == "devices" ? Visibility.Visible : Visibility.Collapsed;
         if (tag == "devices") RefreshDeviceList(_editDev);
         if (tag == "scenes" && _cardsDirty) RebuildDeviceCards();

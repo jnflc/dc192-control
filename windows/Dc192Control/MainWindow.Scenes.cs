@@ -559,6 +559,7 @@ public sealed partial class MainWindow
         int n = _selection.Count;
         OverviewActions.Visibility = Show(_selecting);
         OverviewCopy.IsEnabled = OverviewChase.IsEnabled = n > 0;
+        OverviewColor.IsEnabled = n > 0 && _devices.Any(d => FixtureProfile.HasColor(d.Roles));
         OverviewClear.IsEnabled = _selection.Any(_img.IsRecorded);
         OverviewAll.Visibility = Show(_selecting && n == 0);
         OverviewNone.Visibility = Show(_selecting && n > 0);

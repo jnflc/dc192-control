@@ -154,6 +154,7 @@
                             <DropDownButton x:Name="OverviewChase" Content="Zu Chase hinzufügen">
                                 <DropDownButton.Flyout><MenuFlyout x:Name="OverviewChases" /></DropDownButton.Flyout>
                             </DropDownButton>
+                            <Button x:Name="OverviewColor" Content="Farbe" ToolTipService.ToolTip="Alle Geräte mit Farbkanälen in den ausgewählten Szenen gleich färben" />
                             <Button x:Name="OverviewClear" Content="Leeren" Click="OverviewClear_Click" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -289,6 +290,9 @@
                             </InfoBar.ActionButton>
                         </InfoBar>
                         <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="Auto" Width="110" Height="44" ClickMode="Press" Click="Special_Click" Tag="51" />
+                            <Button Content="Audio" Width="110" Height="44" ClickMode="Press" Click="Special_Click" Tag="50" />
+                            <Border Width="1" Margin="16,4" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             <Button Content="Blackout" Width="140" Height="44" FontWeight="SemiBold" ClickMode="Press" Click="Special_Click" Tag="52">
                                 <Button.Resources>
                                     <SolidColorBrush x:Key="ButtonBackground" Color="#C42B1C" />
@@ -299,16 +303,14 @@
                                     <SolidColorBrush x:Key="ButtonForegroundPressed" Color="White" />
                                 </Button.Resources>
                             </Button>
-                            <Button Content="Auto" Width="110" Height="44" ClickMode="Press" Click="Special_Click" Tag="51" />
-                            <Button Content="Audio" Width="110" Height="44" ClickMode="Press" Click="Special_Click" Tag="50" />
                         </StackPanel>
                         <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
                                    Text="Blackout und Auto schalten um: noch einmal drücken hebt es auf. Nach dem Einschalten des Pults ist Blackout an und Auto aus. Ein Chase läuft nur mit „Auto“ von selbst weiter, das Tempo bestimmt der SPEED-Regler (bis 10 Minuten je Step)." />
 
                         <TextBlock Text="Bänke" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <VariableSizedWrapGrid x:Name="BankGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="44" MaximumRowsOrColumns="10" />
-                        <TextBlock Text="Szenen" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <VariableSizedWrapGrid x:Name="SceneGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="56" MaximumRowsOrColumns="8" />
+                        <TextBlock x:Name="LiveSceneTitle" Text="Szenen" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <VariableSizedWrapGrid x:Name="SceneGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="64" MaximumRowsOrColumns="8" />
                         <TextBlock Text="Chases" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <VariableSizedWrapGrid x:Name="ChaseGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="44" MaximumRowsOrColumns="12" />
                         <TextBlock Text="MIDI-Verbindung zum Pult" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0" />
