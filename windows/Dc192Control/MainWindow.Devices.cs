@@ -720,13 +720,22 @@ public sealed partial class MainWindow
     private void DeviceList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_devUpdating) return;
-        int i = DeviceList.SelectedIndex;
+        var picked = Picked(DeviceList);
+        if (picked.Count > 1)
+        {
+            DevMultiText.Text = $"{picked.Count} Geräte ausgewählt";
+            DevMulti.Visibility = Visibility.Visible;
+            DeviceEditor.Visibility = DevNone.Visibility = Visibility.Collapsed;
+            return;
+        }
+        int i = picked.Count == 1 ? picked[0] : -1;
         ShowDeviceEditor(i >= 0 && i < _devices.Count ? _devices[i] : null);
     }
 
     private void ShowDeviceEditor(Device? d)
     {
         _editDev = d;
+        DevMulti.Visibility = Visibility.Collapsed;
         DevDeleteButton.IsEnabled = d != null;
         DeviceEditor.Visibility = d == null ? Visibility.Collapsed : Visibility.Visible;
         DevNone.Visibility = d == null ? Visibility.Visible : Visibility.Collapsed;
@@ -1046,15 +1055,21 @@ public sealed partial class MainWindow
         DevName.SelectAll();
     }
 
-    private async void DevDelete_Click(object sender, RoutedEventArgs e)
+    private void DevDelete_Click(object sender, RoutedEventArgs e)
     {
-        var d = _editDev;
-        if (d == null) return;
-        if (!await ConfirmAsync($"„{d.Name}“ löschen?", "Das Gerät wird entfernt. Die Werte in den Szenen bleiben erhalten.", "Löschen")) return;
-        int i = _devices.IndexOf(d);
-        _devices.Remove(d);
+        if (_editDev is { } d) DeleteDevices(new[] { _devices.IndexOf(d) });
+    }
+
+    /// <summary>No question first: the note at the bottom can take it back.</summary>
+    private void DeleteDevices(IReadOnlyList<int> list)
+    {
+        var gone = list.Where(i => i >= 0 && i < _devices.Count).OrderBy(i => i).ToList();
+        if (gone.Count == 0) return;
+        string what = gone.Count == 1 ? $"„{_devices[gone[0]].Name}“ gelöscht." : $"{gone.Count} Geräte gelöscht.";
+        foreach (int i in gone.AsEnumerable().Reverse()) _devices.RemoveAt(i);
         SaveDevices();
-        RefreshDeviceList(_devices.Count == 0 ? null : _devices[Math.Min(i, _devices.Count - 1)]);
+        RefreshDeviceList(_devices.Count == 0 ? null : _devices[Math.Min(gone[0], _devices.Count - 1)]);
+        ShowInfo(what + " Die Werte in den Szenen bleiben erhalten.", InfoBarSeverity.Success, undo: true);
     }
 
     private async void DevExport_Click(object sender, RoutedEventArgs e)

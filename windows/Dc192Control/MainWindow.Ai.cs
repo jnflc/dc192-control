@@ -152,7 +152,7 @@ public sealed partial class MainWindow : IMcpHost
         _aiUndo.Add(new AiChange(what, before, devBefore, (byte[])_img.Data.Clone(), Device.Export(_devices), _settings.MidiChannel));
         if (_aiUndo.Count > MaxUndo) _aiUndo.RemoveAt(0);
         AiLogAdd(what);
-        ShowInfo(what + ". Zurücknehmen kannst du das auf der Seite „KI-Zugriff“.", InfoBarSeverity.Informational, "KI");
+        ShowInfo(what + ".", InfoBarSeverity.Informational, "KI", action: ("Zurücknehmen", () => AiUndo_Click(this, new RoutedEventArgs())));
     }
 
     string IMcpHost.Undo(bool force)

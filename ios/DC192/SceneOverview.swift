@@ -68,6 +68,7 @@ extension AppState {
     func pasteScenes(at start: Int) {
         let fitting = clipboard.prefix(Dc192Image.sceneCount - start)
         guard !fitting.isEmpty else { return }
+        let over = (start..<start + fitting.count).filter { image.isRecorded($0) }.count
         var img = image
         for (i, values) in fitting.enumerated() {
             if let values { img.setScene(start + i, values) } else { img.eraseScene(start + i) }
@@ -75,6 +76,7 @@ extension AppState {
         newUndoStep()
         image = img
         var text = fitting.count == 1 ? "In \(Dc192Image.sceneName(start)) eingefügt." : "\(fitting.count) Szenen ab \(Dc192Image.sceneName(start)) eingefügt."
+        if over > 0 { text += over == 1 ? " Dabei wurde 1 belegte Szene überschrieben." : " Dabei wurden \(over) belegte Szenen überschrieben." }
         if fitting.count < clipboard.count { text += " Für die übrigen \(clipboard.count - fitting.count) war dahinter kein Platz." }
         notice = Notice(text: text, canUndo: true)
     }

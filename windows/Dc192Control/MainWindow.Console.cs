@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Dc192Control.Core;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -16,6 +17,10 @@ public sealed partial class MainWindow
     private bool _settingsUpdating;
 
     private readonly List<AppBarButton> _sendButtons = new();
+    /// <summary>Shows on every page whether a bridge is connected; a click leads to the page "Bridge".</summary>
+    private readonly List<AppBarButton> _bridgeButtons = new();
+    private DispatcherQueueTimer? _bridgeTimer;
+    private bool? _bridgeShown;
     private byte[]? _consoleImage;   // last image read from or sent to the console
     private static string ConsoleCopy => System.IO.Path.Combine(AppSettings.Dir, "pultstand.bin");
 
@@ -64,6 +69,9 @@ public sealed partial class MainWindow
             _undoButtons.Add((Small("Rückgängig", "\uE7A7", "Strg+Z", Undo), Small("Wiederholen", "\uE7A6", "Strg+Y", Redo)));
             bar.PrimaryCommands.Add(new AppBarSeparator());
         }
+        var bridge = Make("Keine Bridge", "\uE701", (_, _) => Nav.SelectedItem = Nav.MenuItems.OfType<NavigationViewItem>().First(i => (string)i.Tag == "connection"));
+        _bridgeButtons.Add(bridge);
+        bar.PrimaryCommands.Add(new AppBarSeparator());
         Make("Vom Pult lesen", "\uE896", ReadConsole_Click);
         _sendButtons.Add(Make("An Pult senden", "\uE898", WriteConsole_Click));
         Make("Sicherung", "\uE74E", null).Flyout = file;
@@ -131,14 +139,36 @@ public sealed partial class MainWindow
             else b.ClearValue(Control.ForegroundProperty);
             ToolTipService.SetToolTip(b, changed ? "Du hast Änderungen, die noch nicht am Pult sind." : "Ersetzt den ganzen Speicher des Pults mit dem Stand dieser App.");
         }
+        UpdateBridgeButtons();
         TitleState.Text = $"· {Dc192Image.SceneName(SceneIdx)} · {_img.RecordedSceneCount} Szenen belegt · {(_bridge?.Description ?? "keine Bridge")}" +
                           (changed ? " · Änderungen noch nicht am Pult" : "");
+    }
+
+    private void UpdateBridgeButtons()
+    {
+        bool on = _bridge != null;
+        if (_bridgeShown == on) return;
+        _bridgeShown = on;
+        foreach (var b in _bridgeButtons)
+        {
+            b.Label = on ? "Bridge verbunden" : "Keine Bridge";
+            if (on) b.ClearValue(Control.ForegroundProperty);
+            else b.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+            ToolTipService.SetToolTip(b, on ? $"{_bridge!.Description}. Klick öffnet die Seite „Bridge“." : "Ohne Bridge gehen Lesen, Senden und Live nicht. Klick öffnet die Seite „Bridge“.");
+        }
+        UpdateSyncState();
     }
 
     private void BuildConsolePage()
     {
         foreach (var slot in new[] { ScenesBarSlot, OverviewBarSlot, DevicesBarSlot, ChasesBarSlot, SettingsBarSlot }) slot.Children.Add(MakeConsoleBar());
         foreach (var slot in new[] { ControlBarSlot, ConnectionBarSlot, HelpBarSlot }) slot.Children.Add(MakeConsoleBar(false));
+        // Connecting and losing the bridge happen in many places; a cheap look once a second catches all of them.
+        _bridgeTimer = DispatcherQueue.CreateTimer();
+        _bridgeTimer.Interval = TimeSpan.FromSeconds(1);
+        _bridgeTimer.Tick += (_, _) => UpdateBridgeButtons();
+        _bridgeTimer.Start();
+        UpdateBridgeButtons();
 
         for (int c = 1; c <= 16; c++) ConsoleMidiBox.Items.Add($"Kanal {c}");
         JoystickGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

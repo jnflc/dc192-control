@@ -303,9 +303,11 @@ struct DevicesView: View {
     @State private var imported: [Device] = []
     @State private var askImport = false
     @State private var creatingGroup = false
+    @State private var editMode = EditMode.inactive
+    @State private var picked = Set<UUID>()
 
     var body: some View {
-        List {
+        List(selection: editMode.isEditing ? $picked : nil) {
             if state.devices.isEmpty {
                 ContentUnavailableView {
                     Label("Noch keine Geräte", systemImage: "lightbulb.2")
@@ -317,10 +319,17 @@ struct DevicesView: View {
             } else {
                 Section {
                     ForEach(Array(state.devices.enumerated()), id: \.element.id) { i, d in
-                        Button { editTarget = DeviceEditTarget(device: d, isNew: false) } label: { row(d, index: i) }
-                            .foregroundStyle(.primary)
+                        Group {
+                            if editMode.isEditing { row(d, index: i) }
+                            else { Button { editTarget = DeviceEditTarget(device: d, isNew: false) } label: { row(d, index: i) }.foregroundStyle(.primary) }
+                        }
+                        .tag(d.id)
                     }
-                    .onDelete { state.devices.remove(atOffsets: $0) }
+                    .onDelete { delete(Set($0.map { state.devices[$0].id })) }
+                } header: {
+                    PickHeader(editing: editMode.isEditing, count: picked.count, noun: ("Gerät", "Geräte")) {
+                        withAnimation { if editMode.isEditing { done() } else { editMode = .active } }
+                    }
                 } footer: {
                     Text("Antippen zum Bearbeiten oder Löschen. Die Geräte gelten für alle Szenen; die Werte selbst liegen im Pult-Speicher.")
                 }
@@ -348,6 +357,16 @@ struct DevicesView: View {
         }
         .navigationTitle("Geräte")
         .toolbar { ConsoleToolbar(state: state) }
+        .environment(\.editMode, $editMode)
+        #if DEBUG
+        .onAppear { if ProcessInfo.processInfo.environment["DC192_PAGE"] == "devices-pick" { editMode = .active; picked = Set(state.devices.prefix(2).map(\.id)) } }
+        #endif
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if editMode.isEditing {
+                PickBar(count: picked.count) { Button("Löschen", role: .destructive) { delete(picked); done() } }
+            }
+        }
+        .background { SelectionKeys(escape: { done() }, delete: { if editMode.isEditing { delete(picked); done() } }).frame(width: 1, height: 1) }
         .sheet(item: $editTarget) { t in
             DeviceEditor(draft: t.device, isNew: t.isNew).environmentObject(state)
         }
@@ -388,6 +407,17 @@ struct DevicesView: View {
     }
 
     private func add() { editTarget = DeviceEditTarget(device: state.newDevice(), isNew: true) }
+
+    private func done() { editMode = .inactive; picked = [] }
+
+    /// No question first: the note at the bottom can take it back.
+    private func delete(_ ids: Set<UUID>) {
+        let gone = state.devices.filter { ids.contains($0.id) }
+        guard !gone.isEmpty else { return }
+        state.newUndoStep()
+        state.devices.removeAll { ids.contains($0.id) }
+        state.notice = Notice(text: (gone.count == 1 ? "„\(gone[0].name)“ gelöscht." : "\(gone.count) Geräte gelöscht.") + " Die Werte in den Szenen bleiben erhalten.", canUndo: true)
+    }
 
     private func row(_ d: Device, index: Int) -> some View {
         HStack(spacing: 12) {

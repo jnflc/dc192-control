@@ -31,10 +31,10 @@
                 <NavigationViewItem Content="Chases" Tag="chases">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8EE;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Live-Steuerung" Tag="control">
+                <NavigationViewItem Content="Live" Tag="control">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D6;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Pult-Einstellungen" Tag="console">
+                <NavigationViewItem Content="Pult" Tag="console">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="KI-Zugriff" Tag="ai">
@@ -193,9 +193,17 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <ListView x:Name="DeviceList" SelectionMode="Single" SelectionChanged="DeviceList_SelectionChanged"
-                                  BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="8"
-                                  Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                        <Grid RowSpacing="6">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <ToggleButton x:Name="DevSelectToggle" Content="Auswählen" HorizontalAlignment="Right" Click="DevSelectToggle_Click"
+                                          ToolTipService.ToolTip="Mehrere Geräte auswählen (auch Strg+Klick, Umschalt+Klick)" />
+                            <ListView x:Name="DeviceList" Grid.Row="1" SelectionMode="Extended" SelectionChanged="DeviceList_SelectionChanged"
+                                      BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="8"
+                                      Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                        </Grid>
                         <Grid Grid.Row="1" ColumnSpacing="8" RowSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -227,6 +235,14 @@
                         <Grid>
                             <TextBlock x:Name="DevNone" TextWrapping="Wrap" Opacity="0.7" MaxWidth="480" HorizontalAlignment="Left"
                                        Text="Noch keine Geräte. Mit „Gerät hinzufügen“ legst du einen Scheinwerfer mit Namen, DMX-Startadresse und Kanalbelegung an. Eine Geräteliste vom iPad übernimmst du mit „Importieren“." />
+                            <StackPanel x:Name="DevMulti" Spacing="12" Visibility="Collapsed" HorizontalAlignment="Left">
+                                <TextBlock x:Name="DevMultiText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Löschen" Click="DevMultiDelete_Click" ToolTipService.ToolTip="Löscht die ausgewählten Geräte (Entf). Rückgängig ist möglich." />
+                                    <Button Content="Keine" Click="DevMultiNone_Click" ToolTipService.ToolTip="Auswahl aufheben (Esc)" />
+                                </StackPanel>
+                                <TextBlock Opacity="0.7" TextWrapping="Wrap" MaxWidth="480" Text="Die Werte in den Szenen bleiben erhalten, wenn Geräte gelöscht werden." />
+                            </StackPanel>
                             <StackPanel x:Name="DeviceEditor" Spacing="14" MaxWidth="640" HorizontalAlignment="Left" Padding="0,0,16,0">
                                 <TextBox x:Name="DevName" Header="Name" PlaceholderText="z. B. Bühne links" TextChanged="DevName_TextChanged" />
                                 <StackPanel Spacing="4">
@@ -263,7 +279,7 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="Live-Steuerung" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
+                            <TextBlock Text="Live" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
                             <Grid x:Name="ControlBarSlot" Grid.Column="1" />
                         </Grid>
                         <InfoBar x:Name="LiveWarning" IsOpen="False" IsClosable="False" Severity="Warning" Title="Keine Verbindung zur Bridge"
@@ -335,9 +351,24 @@
                         <TextBlock Opacity="0.75" TextWrapping="Wrap"
                                    Text="Ein Chase ist eine Liste von Verweisen auf Szenen (höchstens 240 Steps). Ändert sich eine Szene, ändert sich jeder Step, der auf sie zeigt. Tempo und Überblendung stellt man am Pult mit SPEED und FADE TIME ein, sie werden nicht gespeichert." />
                     </StackPanel>
-                    <ListView x:Name="ChaseListView" Grid.Row="1" SelectionMode="Single" SelectionChanged="ChaseListView_SelectionChanged"
-                              BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="8" />
-                    <Grid Grid.Row="1" Grid.Column="1" RowSpacing="10">
+                    <Grid Grid.Row="1" RowSpacing="6">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <ToggleButton x:Name="ChaseSelectToggle" Content="Auswählen" HorizontalAlignment="Right" Click="ChaseSelectToggle_Click"
+                                      ToolTipService.ToolTip="Mehrere Chases auswählen (auch Strg+Klick, Umschalt+Klick)" />
+                        <ListView x:Name="ChaseListView" Grid.Row="1" SelectionMode="Extended" SelectionChanged="ChaseListView_SelectionChanged"
+                                  BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="8" />
+                    </Grid>
+                    <StackPanel x:Name="ChaseMulti" Grid.Row="1" Grid.Column="1" Spacing="12" Visibility="Collapsed">
+                        <TextBlock x:Name="ChaseMultiText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="Leeren" Click="ChaseMultiClear_Click" ToolTipService.ToolTip="Leert die ausgewählten Chases (Entf). Die Szenen bleiben erhalten." />
+                            <Button Content="Keine" Click="ChaseMultiNone_Click" ToolTipService.ToolTip="Auswahl aufheben (Esc)" />
+                        </StackPanel>
+                    </StackPanel>
+                    <Grid x:Name="ChaseEditor" Grid.Row="1" Grid.Column="1" RowSpacing="10">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -364,6 +395,8 @@
                             <Button x:Name="ChaseDownButton" Content="Nach unten" Click="ChaseDown_Click" />
                             <Button x:Name="ChaseRemoveButton" Content="Entfernen" Click="ChaseRemove_Click" />
                             <Button x:Name="ChaseOpenButton" Content="Szene bearbeiten" Click="ChaseOpen_Click" />
+                            <ToggleButton x:Name="StepSelectToggle" Content="Auswählen" Click="StepSelectToggle_Click"
+                                          ToolTipService.ToolTip="Mehrere Steps auswählen (auch Strg+Klick, Umschalt+Klick)" />
                         </StackPanel>
                         <TextBlock x:Name="ChaseHint" Grid.Row="4" TextWrapping="Wrap" Opacity="0.7" FontSize="12" />
                     </Grid>
@@ -377,7 +410,7 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="Pult-Einstellungen" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
+                            <TextBlock Text="Pult" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
                             <Grid x:Name="SettingsBarSlot" Grid.Column="1" />
                         </Grid>
                         <TextBlock TextWrapping="Wrap" Opacity="0.8" MaxWidth="760" HorizontalAlignment="Left"

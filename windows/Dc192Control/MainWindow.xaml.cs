@@ -227,9 +227,15 @@ public sealed partial class MainWindow : Window
     private DispatcherQueueTimer? _infoTimer;
     private void InfoTimer_Tick(DispatcherQueueTimer sender, object args) => Info.IsOpen = false;
 
-    private void ShowInfo(string msg, InfoBarSeverity sev, string? title = null, bool undo = false)
+    private void ShowInfo(string msg, InfoBarSeverity sev, string? title = null, bool undo = false, (string Label, Action Run)? action = null)
     {
         Info.ActionButton = null;
+        if (action is { } act)
+        {
+            var b = new Button { Content = act.Label };
+            b.Click += (_, _) => { Info.IsOpen = false; act.Run(); };
+            Info.ActionButton = b;
+        }
         if (undo)
         {
             var b = new Button { Content = "Rückgängig" };
@@ -434,8 +440,14 @@ public sealed partial class MainWindow : Window
 
     private void ChaseListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_chaseUpdating || ChaseListView.SelectedIndex < 0) return;
-        _chase = ChaseListView.SelectedIndex;
+        if (_chaseUpdating) return;
+        var picked = Picked(ChaseListView);
+        bool many = picked.Count > 1;
+        ChaseMulti.Visibility = many ? Visibility.Visible : Visibility.Collapsed;
+        ChaseEditor.Visibility = many ? Visibility.Collapsed : Visibility.Visible;
+        ChaseMultiText.Text = $"{picked.Count} Chases ausgewählt";
+        if (picked.Count == 0 || many) return;
+        _chase = picked[0];
         LoadChase(_chase);
     }
 
@@ -491,7 +503,9 @@ public sealed partial class MainWindow : Window
         ChaseDownButton.IsEnabled = sel.Count > 0 && sel[^1] < _chaseSteps.Count - 1;
         ChaseRemoveButton.IsEnabled = sel.Count > 0;
         ChaseOpenButton.IsEnabled = sel.Count == 1;
-        ChaseHint.Text = _chaseSteps.Count >= Dc192Image.MaxChaseSteps ? "Maximal 240 Steps erreicht." : "Reihenfolge auch per Ziehen änderbar.";
+        ChaseHint.Text = _chaseSteps.Count >= Dc192Image.MaxChaseSteps ? "Maximal 240 Steps erreicht."
+            : _chaseSteps.Count == 0 ? "Noch keine Steps. Klicke oben auf eine Szene oder auf „Ganze Bank hinzufügen“. Szenen aus mehreren Bänken: „Alle Szenen“ → auswählen → „Zu Chase hinzufügen“."
+            : "Reihenfolge auch per Ziehen änderbar. Mehrere Steps: Strg+Klick, Umschalt+Klick oder „Auswählen“.";
     }
 
     private void ChaseStepsView_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (!_chaseUpdating) UpdateChaseButtons(); }

@@ -103,7 +103,7 @@ public sealed partial class MainWindow
             {
                 // Text fields keep their own undo, copy and delete.
                 if (DialogOpen || FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox or PasswordBox) return;
-                if (on == OverviewPage && OverviewPage.Visibility != Visibility.Visible) return;
+                if (on != Content && on.Visibility != Visibility.Visible) return;
                 a.Handled = true;
                 action();
             };
@@ -117,6 +117,7 @@ public sealed partial class MainWindow
         Add(OverviewPage, VirtualKey.V, VirtualKeyModifiers.Control, () => { if (_clip.Count > 0) SetOverviewMode(placing: true); });
         Add(OverviewPage, VirtualKey.A, VirtualKeyModifiers.Control, () => SelectScenes(Recorded));
         Add(OverviewPage, VirtualKey.Escape, VirtualKeyModifiers.None, () => SetOverviewMode());
+        BuildListShortcuts(Add);
     }
 
     // ===================== one or several scenes =====================
@@ -167,6 +168,7 @@ public sealed partial class MainWindow
     {
         var fit = _clip.Take(Dc192Image.SceneCount - start).ToList();
         if (fit.Count == 0) return;
+        int over = Enumerable.Range(start, fit.Count).Count(_img.IsRecorded);
         EditScenes(img =>
         {
             for (int i = 0; i < fit.Count; i++)
@@ -174,6 +176,7 @@ public sealed partial class MainWindow
         });
         SetOverviewMode();
         ShowInfo((fit.Count == 1 ? $"In {Dc192Image.SceneName(start)} eingefügt." : $"{Scenes(fit.Count)} ab {Dc192Image.SceneName(start)} eingefügt.") +
+                 (over > 0 ? $" Dabei {(over == 1 ? "wurde 1 belegte Szene" : $"wurden {over} belegte Szenen")} überschrieben." : "") +
                  (fit.Count < _clip.Count ? $" Für die übrigen {_clip.Count - fit.Count} war dahinter kein Platz." : ""), InfoBarSeverity.Success, undo: true);
     }
 

@@ -126,7 +126,7 @@ if (-not [Win]::InitializeTouchInjection(5, 3)) { throw "no touch input: $([Runt
 foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
     [void][Win]::MoveWindow($h, 0, 0, $size[1], $size[2], $true); [void][Win]::SetForegroundWindow($h)
     $n = 0
-    foreach ($page in "Szenen", "Geräte", "Chases", "Live-Steuerung", "Pult-Einstellungen", "KI-Zugriff", "Bridge", "Hilfe") {
+    foreach ($page in "Szenen", "Geräte", "Chases", "Live", "Pult", "KI-Zugriff", "Bridge", "Hilfe") {
         Open-Page $page
         Save-Shot "windows-$($size[0])-$((++$n))"
     }
@@ -191,7 +191,48 @@ foreach ($size in @(@("gross", 1400, 900), @("schmal", 900, 760))) {
     [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700
     Save-Shot "windows-$($size[0])-klick"
 }
-Open-Page "Pult-Einstellungen"
+# several chases (Ctrl + real click) and several devices ("Auswählen", as with touch)
+function Get-Items([string]$Id) {
+    $l = $A::FromHandle($h).FindFirst($sub, (New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, $Id)))
+    if (-not $l) { throw "list $Id not found" }
+    , @($l.FindAll($sub, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))))
+}
+function Click-Item($e, [switch]$Ctrl) {
+    $q = $e.Current.BoundingRectangle
+    if ($Ctrl) { [Win]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero) }
+    [void][Win]::SetCursorPos($q.X + 40, $q.Y + $q.Height / 2); Start-Sleep -Milliseconds 300
+    [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 300
+    if ($Ctrl) { [Win]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero) }
+    Start-Sleep -Milliseconds 500
+}
+function Assert-Text([string]$Text, [string]$Step) {
+    $e = $A::FromHandle($h).FindFirst($sub, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $Text)))
+    if (-not $e) { throw "${Step}: „$Text“ not shown" }
+    "ok ${Step}"
+}
+function Undo-Key { [Win]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); [Win]::keybd_event(0x5A, 0, 0, [UIntPtr]::Zero); [Win]::keybd_event(0x5A, 0, 2, [UIntPtr]::Zero); [Win]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700 }
+[void][Win]::MoveWindow($h, 0, 0, 1400, 900, $true); [void][Win]::SetForegroundWindow($h)
+Open-Page "Chases"
+$items = Get-Items "ChaseListView"
+Click-Item $items[0]
+Click-Item $items[2] -Ctrl
+Click-Item $items[3] -Ctrl
+Assert-Text "3 Chases ausgewählt" "chases, ctrl + click"
+Save-Shot "windows-chases-auswahl"
+Press "Leeren"
+Save-Shot "windows-chases-geleert"
+Undo-Key
+Open-Page "Geräte"
+foreach ($i in 1..3) { Press "Gerät hinzufügen" }
+Press "Auswählen" -Toggle
+$items = Get-Items "DeviceList"
+foreach ($e in $items) { $o = $null; if ($e.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$o) -and -not $o.Current.IsSelected) { Click-Item $e } }
+Assert-Text "3 Geräte ausgewählt" "devices, picked like with touch"
+Save-Shot "windows-geraete-auswahl"
+Press "Löschen"
+Save-Shot "windows-geraete-geloescht"
+Undo-Key
+Open-Page "Pult"
 Press "Neu anfangen …"
 Save-Shot "windows-schmal-neu-anfangen"
 Press "Abbrechen"

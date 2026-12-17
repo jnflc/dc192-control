@@ -55,14 +55,15 @@ Achtung: Schreiben ersetzt den gesamten Pult-Speicher. Vorher lesen = Sicherung.
 # Chases
 • Ein Chase ist eine Liste von Verweisen auf Szenen (bis 240 Steps). Ändert man eine Szene, ändern sich alle Steps, die auf sie zeigen.
 • Seite „Chases“: links den Chase wählen, rechts die Bank wählen und auf eine Szene klicken. Neue Steps landen hinter dem markierten Step, sonst am Ende. „Ganze Bank hinzufügen“ fügt alle 8 Szenen der Bank ein, wie [Music/Bkc] + [Midi/Rec] am Pult.
+• Mehrere Chases, Steps oder Geräte auf einmal: Strg+Klick, Umschalt+Klick oder „Auswählen“ (auch mit dem Finger). Entf leert oder löscht sie, Esc hebt die Auswahl auf, „Rückgängig“ nimmt es zurück.
 • Reihenfolge per Ziehen oder „Nach oben/unten“. Doppelklick auf einen Step öffnet die Szene im Editor.
 • Tempo und Überblendung (SPEED, FADE TIME) sind Regler am Pult und werden nicht gespeichert.
 
-# Pult-Einstellungen
+# Pult
 • MIDI-Kanal, Wirkung von FADE TIME (alle Kanäle oder nur Pan/Tilt) und die Joystick-Zuordnung je FIXTURE-Taste. Sie gelten am Pult erst nach „An Pult senden“.
 • Nach dem Lesen und Senden übernimmt die Live-Seite den MIDI-Kanal des Pults.
 
-# Live-Steuerung
+# Live
 • Chases laufen nur mit „Auto“ von selbst weiter. Das Tempo bestimmt der SPEED-Regler am Pult; steht er auf langsam (bis 10 Minuten je Step), scheint der Chase zu stehen.
 Im DMX-Betrieb hört das Pult auf seiner DIN-Buchse MIDI IN (Kanal einstellbar, Standard 1):
 Noten 0–11 = Chase 1–12, 12–19 = Szene 1–8, 20–49 = Bank 1–30, 50 = Audio, 51 = Auto, 52 = Blackout.

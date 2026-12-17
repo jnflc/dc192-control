@@ -264,6 +264,7 @@ final class McpAccess: ObservableObject, McpHost {
         changes.append(Change(what: what, image: before.0, devices: before.1, imageAfter: s.image, devicesAfter: s.devices, liveChannel: UserDefaults.standard.integer(forKey: "midiChannel")))
         if changes.count > 50 { changes.removeFirst() }
         note(what)
+        s.notice = Notice(text: "KI: \(what).", canUndo: true)
     }
 
     /// The user has edited something since the last change of the AI.

@@ -94,12 +94,12 @@ struct ContentView: View {
     private func openPageForScreenshot() {
         if ProcessInfo.processInfo.environment["DC192_UNSENT"] != nil { state.markSynced([UInt8](repeating: 0, count: 65536)) }
         switch ProcessInfo.processInfo.environment["DC192_PAGE"] {
-        case "devices": selection = .devices
+        case "devices", "devices-pick": selection = .devices
         case "overview", "select", "place": selection = .scenes; scenesPath = [.overview]
         case "chase": selection = .chases; chasesPath = [0]
         case "cleared": selection = .scenes; state.clearScenes([0, 1])
         case "scenes": selection = .scenes
-        case "chases": selection = .chases
+        case "chases", "chases-pick": selection = .chases
         case "live": selection = .control
         case "console": selection = .console
         case "connection": show(.connection)
@@ -351,7 +351,7 @@ struct ControlView: View {
                 Text("Steht der Schalter auf MIDI, meldet das Pult über die hintere USB-Buchse („USB MIDI“, am iPad per USB-C-Adapter) jeden Tastendruck.")
             }
         }
-        .navigationTitle("Live-Steuerung")
+        .navigationTitle("Live")
         .task(id: "\(destName)|\(state.host)|\(state.mode)|\(scenePhase == .active)") {
             live = false
             guard destName.isEmpty, scenePhase == .active else { return }
@@ -382,13 +382,16 @@ struct ControlView: View {
 
 struct ChasesView: View {
     @EnvironmentObject var state: AppState
+    @State private var editMode = EditMode.inactive
+    @State private var picked = Set<Int>()
 
     var body: some View {
-        List {
+        List(selection: editMode.isEditing ? $picked : nil) {
             Section {
                 Text("Ein Chase ist eine Liste von Verweisen auf Szenen (höchstens 240 Steps). Tempo und Überblendung stellt man am Pult mit SPEED und FADE TIME ein, sie werden nicht gespeichert.")
                     .font(.callout).foregroundStyle(.secondary)
             }
+            Section {
             ForEach(0..<Dc192Image.chases, id: \.self) { c in
                 let steps = state.image.chaseSteps(c)
                 NavigationLink(value: c) {
@@ -401,11 +404,71 @@ struct ChasesView: View {
                         Text(state.chaseSummary(c)).foregroundStyle(.secondary)
                     }
                 }
+                .tag(c)
+            }
+            } header: {
+                PickHeader(editing: editMode.isEditing, count: picked.count, noun: ("Chase", "Chases")) { toggle() }
             }
         }
         .navigationTitle("Chases")
         .navigationDestination(for: Int.self) { ChaseEditorView(chase: $0) }
+        .environment(\.editMode, $editMode)
         .toolbar { ConsoleToolbar(state: state) }
+        #if DEBUG
+        .onAppear { if ProcessInfo.processInfo.environment["DC192_PAGE"] == "chases-pick" { editMode = .active; picked = [0, 2] } }
+        #endif
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if editMode.isEditing {
+                PickBar(count: picked.count) { Button("Leeren", role: .destructive) { clear() } }
+            }
+        }
+        .background { SelectionKeys(escape: { done() }, delete: { if editMode.isEditing { clear() } }).frame(width: 1, height: 1) }
+    }
+
+    private func toggle() { withAnimation { if editMode.isEditing { done() } else { editMode = .active } } }
+    private func done() { editMode = .inactive; picked = [] }
+
+    private func clear() {
+        let full = picked.sorted().filter { !state.image.chaseSteps($0).isEmpty }
+        guard !full.isEmpty else { state.notice = Notice(text: "Schon leer.", canUndo: false); return }
+        var img = state.image
+        for c in full { img.setChaseSteps(c, []) }
+        state.newUndoStep()
+        state.image = img
+        state.notice = Notice(text: (full.count == 1 ? "Chase \(full[0] + 1) geleert." : "\(full.count) Chases geleert.") + " Die Szenen selbst bleiben erhalten.", canUndo: true)
+        done()
+    }
+}
+
+/// "3 ausgewählt" and the button that starts or ends selecting; the same on every list.
+struct PickHeader: View {
+    let editing: Bool
+    let count: Int
+    let noun: (String, String)
+    let toggle: () -> Void
+
+    var body: some View {
+        HStack {
+            Text(editing ? (count == 1 ? "1 \(noun.0) ausgewählt" : "\(count) \(noun.1) ausgewählt") : "")
+            Spacer()
+            Button(editing ? "Fertig" : "Auswählen", action: toggle).font(.body).textCase(nil)
+        }
+    }
+}
+
+/// The actions for what is selected, at the bottom like on the page "Alle Szenen".
+struct PickBar<Actions: View>: View {
+    let count: Int
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: 10) { actions() }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(count == 0)
+            .frame(maxWidth: .infinity)
+            .padding(10)
+            .background(.bar)
     }
 }
 
@@ -414,6 +477,7 @@ struct ChaseEditorView: View {
     let chase: Int
     @State private var bank = 0
     @State private var editMode = EditMode.inactive
+    @State private var pickedSteps = Set<Int>()
 
     private var steps: [Int] { state.image.chaseSteps(chase) }
     private var bankScenes: [Int] { (0..<Dc192Image.scenesPerBank).map { Dc192Image.sceneIndex(bank: bank, scene: $0) } }
@@ -421,7 +485,7 @@ struct ChaseEditorView: View {
     private func save(_ s: [Int]) { state.newUndoStep(); state.image.setChaseSteps(chase, s) }
 
     var body: some View {
-        List {
+        List(selection: editMode.isEditing ? $pickedSteps : nil) {
             Section("Szene antippen, um sie hinzuzufügen") {
                 Picker("Bank", selection: $bank) {
                     ForEach(0..<Dc192Image.banks, id: \.self) { Text("Bank \($0 + 1)").tag($0) }
@@ -435,7 +499,8 @@ struct ChaseEditorView: View {
             }
             Section {
                 if steps.isEmpty {
-                    Text("Noch keine Steps.").foregroundStyle(.secondary)
+                    Text("Noch keine Steps. Tippe oben auf eine Szene oder auf „Ganze Bank hinzufügen“. Szenen aus mehreren Bänken: „Alle Szenen“ → auswählen → „Zu Chase“.")
+                        .foregroundStyle(.secondary)
                 }
                 ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
                     HStack {
@@ -452,16 +517,21 @@ struct ChaseEditorView: View {
                                 .labelStyle(.iconOnly).buttonStyle(.borderless).frame(minWidth: 44)
                         }
                     }
+                    .tag(i)
                 }
                 .onMove { from, to in var s = steps; s.move(fromOffsets: from, toOffset: to); save(s) }
-                .onDelete { idx in var s = steps; s.remove(atOffsets: idx); save(s) }
+                .onDelete { idx in var s = steps; s.remove(atOffsets: idx); save(s); pickedSteps = [] }
             } header: {
                 HStack {
                     Text(steps.count == 1 ? "1 Step" : "\(steps.count) Steps")
                     Spacer()
+                    if editMode.isEditing && !pickedSteps.isEmpty {
+                        Button(pickedSteps.count == 1 ? "1 entfernen" : "\(pickedSteps.count) entfernen", role: .destructive) { removePicked() }
+                            .font(.body).textCase(nil)
+                    }
                     if !steps.isEmpty {
-                        Button(editMode.isEditing ? "Fertig" : "Verschieben und entfernen") {
-                            withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+                        Button(editMode.isEditing ? "Fertig" : "Auswählen") {
+                            withAnimation { editMode = editMode.isEditing ? .inactive : .active; pickedSteps = [] }
                         }
                         .font(.body)
                         .textCase(nil)
@@ -474,7 +544,17 @@ struct ChaseEditorView: View {
         }
         .navigationTitle("Chase \(chase + 1)")
         .environment(\.editMode, $editMode)
+        .background {
+            SelectionKeys(escape: { editMode = .inactive; pickedSteps = [] }, delete: { if editMode.isEditing { removePicked() } }).frame(width: 1, height: 1)
+        }
         .toolbar { ConsoleToolbar(state: state) }
+    }
+
+    private func removePicked() {
+        guard !pickedSteps.isEmpty else { return }
+        save(steps.enumerated().filter { !pickedSteps.contains($0.offset) }.map(\.element))
+        state.notice = Notice(text: pickedSteps.count == 1 ? "1 Step entfernt." : "\(pickedSteps.count) Steps entfernt.", canUndo: true)
+        pickedSteps = []
     }
 
     private func clear() {
@@ -959,6 +1039,9 @@ struct HelpView: View {
                         }
                     }
                 }
+            }
+            Section("Mehreres auf einmal") {
+                Text("Bei Chases, Steps und Geräten zeigt „Auswählen“ Kreise vor den Zeilen. Dann kannst du mehrere auf einmal leeren, entfernen oder löschen, „Rückgängig“ nimmt es zurück. Mit Tastatur: Umschalt- oder Cmd-Klick, Entf und Esc.")
             }
             Section("Geräte") {
                 Text("Unter „Geräte“ legst du jedes Gerät mit Namen, DMX-Startadresse und Kanalbelegung an (z. B. Helligkeit, Rot, Grün, Blau, Strobe). Die Szenen-Seite zeigt dann pro Gerät Farbwähler und Regler. Einzelne Kanäle sind bei jedem Gerät unter „Einzelne Kanäle“ erreichbar.")
