@@ -321,18 +321,18 @@ struct ControlView: View {
                 HStack(spacing: 12) {
                     Button { send(Dc192Midi.auto) } label: { Text("Auto").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
                     Button { send(Dc192Midi.audio) } label: { Text("Audio").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                    Divider().frame(height: 30).padding(.horizontal, 8)
-                    Button { send(Dc192Midi.blackout) } label: { Text("Blackout").bold().lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity) }
+                    Divider().frame(height: 30).padding(.horizontal, sizeClass == .regular ? 8 : 0)
+                    Button { send(Dc192Midi.blackout) } label: { Text("Blackout").bold().lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).tint(Color(red: 0.77, green: 0.17, blue: 0.11))
                 }
                 .controlSize(.large)
             } footer: {
                 Text("Blackout und Auto schalten um: noch einmal drücken hebt es auf. Nach dem Einschalten des Pults ist Blackout an und Auto aus. Ein Chase läuft nur mit „Auto“ von selbst weiter, das Tempo bestimmt der SPEED-Regler (bis 10 Minuten je Step).")
             }
-            Section("Bänke") { grid(count: 30, cols: 10, chosen: liveBank, tapped: { liveBank = $0 }) { Dc192Midi.bank($0) } }
             Section {
                 grid(count: 8, cols: 8, colors: { state.image.isRecorded(Dc192Image.sceneIndex(bank: liveBank, scene: $0)) ? state.previewColors(Dc192Image.sceneIndex(bank: liveBank, scene: $0)) : [] }) { Dc192Midi.scene($0) }
             } header: { Text("Szenen · Bank \(liveBank + 1)") } footer: { Text("Die Farben zeigen den Stand in der App, für die zuletzt hier gewählte Bank.") }
+            Section("Bänke") { grid(count: 30, cols: 10, chosen: liveBank, tapped: { liveBank = $0 }) { Dc192Midi.bank($0) } }
             Section("Chases") { grid(count: 12, cols: 6) { Dc192Midi.chase($0) } }
             Section {
                 Picker("Ausgang", selection: $destName) {
@@ -560,7 +560,7 @@ struct ChaseEditorView: View {
                 }
             }
             if !steps.isEmpty {
-                Section { Button("Chase leeren", role: .destructive) { clear() } } footer: { Text("Die Szenen selbst bleiben erhalten.") }
+                Section { Button("Chase leeren", role: .destructive) { clear() } } footer: { Text("Die Szenen selbst bleiben erhalten. Abspielen: Seite „Live“ → Chase-Taste, dann „Auto“ einschalten; das Tempo kommt vom SPEED-Regler am Pult.") }
             }
         }
         .navigationTitle("Chase \(chase + 1)")

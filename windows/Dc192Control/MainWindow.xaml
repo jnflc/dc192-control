@@ -307,10 +307,10 @@
                         <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
                                    Text="Blackout und Auto schalten um: noch einmal drücken hebt es auf. Nach dem Einschalten des Pults ist Blackout an und Auto aus. Ein Chase läuft nur mit „Auto“ von selbst weiter, das Tempo bestimmt der SPEED-Regler (bis 10 Minuten je Step)." />
 
-                        <TextBlock Text="Bänke" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <VariableSizedWrapGrid x:Name="BankGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="44" MaximumRowsOrColumns="10" />
                         <TextBlock x:Name="LiveSceneTitle" Text="Szenen" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <VariableSizedWrapGrid x:Name="SceneGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="64" MaximumRowsOrColumns="8" />
+                        <TextBlock Text="Bänke" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <VariableSizedWrapGrid x:Name="BankGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="44" MaximumRowsOrColumns="10" />
                         <TextBlock Text="Chases" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <VariableSizedWrapGrid x:Name="ChaseGrid" Orientation="Horizontal" ItemWidth="72" ItemHeight="44" MaximumRowsOrColumns="12" />
                         <TextBlock Text="MIDI-Verbindung zum Pult" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0" />
@@ -393,8 +393,8 @@
                                   DoubleTapped="ChaseStepsView_DoubleTapped"
                                   BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="8" />
                         <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="ChaseUpButton" Content="Nach oben" Click="ChaseUp_Click" />
-                            <Button x:Name="ChaseDownButton" Content="Nach unten" Click="ChaseDown_Click" />
+                            <Button x:Name="ChaseUpButton" Click="ChaseUp_Click" ToolTipService.ToolTip="Nach oben" AutomationProperties.Name="Nach oben"><FontIcon Glyph="&#xE74A;" FontSize="14" /></Button>
+                            <Button x:Name="ChaseDownButton" Click="ChaseDown_Click" ToolTipService.ToolTip="Nach unten" AutomationProperties.Name="Nach unten"><FontIcon Glyph="&#xE74B;" FontSize="14" /></Button>
                             <Button x:Name="ChaseRemoveButton" Content="Entfernen" Click="ChaseRemove_Click" />
                             <Button x:Name="ChaseOpenButton" Content="Szene bearbeiten" Click="ChaseOpen_Click" />
                             <ToggleButton x:Name="StepSelectToggle" Content="Auswählen" Click="StepSelectToggle_Click"

@@ -21,6 +21,13 @@ struct ConsoleToolbar: ToolbarContent {
             }
         }
         ToolbarItem(placement: .primaryAction) {
+            Button { state.openConnection = true } label: {
+                Label(state.status == nil ? "Keine Bridge" : "Bridge verbunden", systemImage: state.status == nil ? "wifi.exclamationmark" : "wifi")
+                    .labelStyle(.titleAndIcon)
+            }
+            .tint(state.status == nil ? .orange : nil)
+        }
+        ToolbarItem(placement: .primaryAction) {
             Menu {
                 Section(state.syncState.text) {
                     Button("Vom Pult lesen", systemImage: "arrow.down.circle") { state.requestRead() }
@@ -111,11 +118,17 @@ struct ConsoleSheet: View {
                 "Schalter MIDI/DMX auf DMX, Pult ausschalten.",
                 "FIXTURE 2 + FIXTURE 3 + SCENE 2 gedrückt halten und einschalten. Im Display blinkt „rEAd“.",
                 "Hier auf „Jetzt senden“ tippen.",
-            ], warning: (state.image.isEmpty ? "In der App sind keine Szenen und Chases. Danach ist auch das Pult leer. " : "") + "Ersetzt den ganzen Speicher des Pults: alle Szenen, Chases und Einstellungen. Das Pult hört danach auf MIDI-Kanal \(state.image.midiChannel).") {
+            ], warning: (state.status == nil ? "Keine Bridge verbunden. Verbinde sie zuerst unter „Pult“ → „Bridge“. " : "")
+                + (state.syncState == .unknown ? "Dieser Stand wurde noch nie vom Pult gelesen: was jetzt im Pult ist, geht verloren. Lies es vorher, wenn du es behalten willst. " : "")
+                + (state.image.isEmpty ? "In der App sind keine Szenen und Chases. Danach ist auch das Pult leer. " : "") + "Ersetzt den ganzen Speicher des Pults: alle Szenen, Chases und Einstellungen. Das Pult hört danach auf MIDI-Kanal \(state.image.midiChannel).") {
                 EmptyView()
             } actions: {
                 Button("Abbrechen", role: .cancel) { state.confirmSend = false }.buttonStyle(.bordered).controlSize(.large)
+                if state.syncState == .unknown && state.status != nil {
+                    Button("Erst lesen") { state.confirmSend = false; state.requestRead() }.buttonStyle(.bordered).controlSize(.large)
+                }
                 Button("Jetzt senden") { state.sendToConsole(); state.confirmSend = false }.mainAction().controlSize(.large)
+                    .disabled(state.status == nil)
             }
         }
     }

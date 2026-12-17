@@ -383,6 +383,7 @@ public sealed partial class MainWindow : Window
         if (!_img.LooksValid) { ShowInfo("Das Abbild sieht nicht wie ein DC-192-Speicher aus (Kopf fehlt).", InfoBarSeverity.Error); return; }
         if (!await EnsureBridgeAsync()) return;
         if (!await ConfirmAsync("An Pult senden",
+                (_consoleImage == null ? "Dieser Stand wurde noch nie vom Pult gelesen: was jetzt im Pult ist, geht verloren. Lies es vorher mit „Vom Pult lesen“, wenn du es behalten willst.\n\n" : "") +
                 (_img.IsEmpty ? "In der App sind keine Szenen und Chases. Danach ist auch das Pult leer.\n\n" : "") +
                 "Das überschreibt den GESAMTEN Speicher des Pults (alle Szenen, Chases und Einstellungen) mit dem Stand in dieser App.\n" +
                 $"Das Pult hört danach auf MIDI-Kanal {_img.MidiChannel}.\n\n" +
@@ -505,7 +506,7 @@ public sealed partial class MainWindow : Window
         ChaseOpenButton.IsEnabled = sel.Count == 1;
         ChaseHint.Text = _chaseSteps.Count >= Dc192Image.MaxChaseSteps ? "Maximal 240 Steps erreicht."
             : _chaseSteps.Count == 0 ? "Noch keine Steps. Klicke oben auf eine Szene oder auf „Ganze Bank hinzufügen“. Szenen aus mehreren Bänken: „Alle Szenen“ → auswählen → „Zu Chase hinzufügen“."
-            : "Reihenfolge auch per Ziehen änderbar. Mehrere Steps: Strg+Klick, Umschalt+Klick oder „Auswählen“.";
+            : "Reihenfolge auch per Ziehen änderbar. Mehrere Steps: Strg+Klick, Umschalt+Klick oder „Auswählen“. Abspielen: Seite „Live“ → Chase-Taste, dann „Auto“ einschalten; das Tempo kommt vom SPEED-Regler am Pult.";
     }
 
     private void ChaseStepsView_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (!_chaseUpdating) UpdateChaseButtons(); }
