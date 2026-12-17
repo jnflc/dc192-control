@@ -32,6 +32,14 @@ final class SelectionTests: XCTestCase {
         XCTAssert(app.staticTexts["\(n) ausgewählt"].waitForExistence(timeout: 3), "\(step): \(app.staticTexts.allElementsBoundByIndex.map(\.label).filter { $0.contains("ausgewählt") })")
     }
 
+    /// Runs first: right after the simulator has started, the first look at the screen sometimes times out.
+    func testAWarmUp() {
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = false
+        XCTExpectFailure("slow simulator", options: options)
+        _ = middle(tile(1, 2))
+    }
+
     func testTwoFingers() {
         drag(middle(tile(1, 2)), middle(tile(2, 4)))
         selected(11, "1-from-nothing")

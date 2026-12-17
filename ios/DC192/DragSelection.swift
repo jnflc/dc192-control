@@ -67,7 +67,9 @@ final class SecondFingerGate: UIGestureRecognizer {
         if !down { state = .failed }
     }
 
-    // Also called when the selection has begun; switched on again, the others ignore fingers that are already down.
+    // Otherwise it would end as soon as the selection begins, and the page would move along with the fingers again.
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
     override func reset() {
         super.reset()
         release()
