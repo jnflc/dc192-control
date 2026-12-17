@@ -318,11 +318,11 @@ struct ControlView: View {
                 }
             }
             Section {
-                HStack(spacing: 12) {
+                HStack(spacing: sizeClass == .regular ? 12 : 8) {
                     Button { send(Dc192Midi.auto) } label: { Text("Auto").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
                     Button { send(Dc192Midi.audio) } label: { Text("Audio").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
                     Divider().frame(height: 30).padding(.horizontal, sizeClass == .regular ? 8 : 0)
-                    Button { send(Dc192Midi.blackout) } label: { Text("Blackout").bold().lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity) }
+                    Button { send(Dc192Midi.blackout) } label: { Text("Blackout").bold().lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity).layoutPriority(1) }
                         .buttonStyle(.borderedProminent).tint(Color(red: 0.77, green: 0.17, blue: 0.11))
                 }
                 .controlSize(.large)
